@@ -45,6 +45,16 @@ jobs:
           - os_version: ubuntu2204
             build_mode: full
             display_name: "Ubuntu 22.04 (Full)"
+
+          # Ubuntu 24.04 - Minimal mode
+          - os_version: ubuntu2404
+            build_mode: minimal
+            display_name: "Ubuntu 24.04 (Minimal)"
+
+          # Ubuntu 24.04 - Full mode
+          - os_version: ubuntu2404
+            build_mode: full
+            display_name: "Ubuntu 24.04 (Full)"
           
           # CentOS 7 - Minimal mode
           - os_version: centos7

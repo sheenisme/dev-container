@@ -11,9 +11,11 @@ RUN test -n "${USER_PASSWD}" || { echo "USER_PASSWD not set"; exit 1; }
 
 # Environment variables for distribution information
 ARG DISTRO_NAME=ubuntu
-ARG DISTRO_VERSION=22.04
-ARG DISTRO_CODENAME=jammy
-ENV container=docker
+ARG DISTRO_VERSION
+ARG DISTRO_CODENAME
+RUN test -n "${DISTRO_VERSION}" || { echo "DISTRO_VERSION not set"; exit 1; } && \
+    test -n "${DISTRO_CODENAME}" || { echo "DISTRO_CODENAME not set"; exit 1; }
+ENV container=oci
 ENV distro=${DISTRO_NAME}${DISTRO_VERSION}
 ENV distro_codename=${DISTRO_CODENAME}
 ENV DEBIAN_FRONTEND=noninteractive
@@ -140,10 +142,18 @@ fi
 
 # Install build essentials and Python
 RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
+    # Ubuntu 24.04 removed libncurses5/libtinfo5 compatibility packages
+    if [ "${DISTRO_VERSION}" = "24.04" ]; then \
+        NCURSES_PKG="libncurses-dev"; \
+        TINFO_PKG="libtinfo6"; \
+    else \
+        NCURSES_PKG="libncurses5"; \
+        TINFO_PKG="libtinfo5"; \
+    fi; \
     apt install -y \
         build-essential \
         python3 python3-pip python3-dev \
-        libpython3-dev libncurses5 libtinfo5 libxml2-dev \
+        libpython3-dev ${NCURSES_PKG} ${TINFO_PKG} libxml2-dev \
         libopenblas-dev libffi-dev libssl-dev libjpeg-dev \
         libboost-all-dev htop rsync; \
 elif [ "${DISTRO_NAME}" = "centos" ]; then \
@@ -193,21 +203,27 @@ RUN mkdir -p /var/run/sshd && \
 ENV LLVM_VERSION=18
 RUN if [ "${BUILD_MODE}" = "full" ]; then \
     if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
+        if [ "${DISTRO_VERSION}" = "24.04" ]; then \
+            SELECTED_LLVM_VERSION=20; \
+        else \
+            SELECTED_LLVM_VERSION=${LLVM_VERSION}; \
+        fi; \
+        echo "Installing LLVM ${SELECTED_LLVM_VERSION} for ubuntu ${DISTRO_VERSION} (${distro_codename})"; \
         curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor > /etc/apt/trusted.gpg.d/llvm.gpg && \
-        echo "deb [signed-by=/etc/apt/trusted.gpg.d/llvm.gpg] https://mirrors.tuna.tsinghua.edu.cn/llvm-apt/${distro_codename}/ llvm-toolchain-${distro_codename}-${LLVM_VERSION} main" > /etc/apt/sources.list.d/llvm.list && \
+        echo "deb [signed-by=/etc/apt/trusted.gpg.d/llvm.gpg] https://mirrors.tuna.tsinghua.edu.cn/llvm-apt/${distro_codename}/ llvm-toolchain-${distro_codename}-${SELECTED_LLVM_VERSION} main" > /etc/apt/sources.list.d/llvm.list && \
         apt update && apt install -y \
-            clang-${LLVM_VERSION} \
-            lld-${LLVM_VERSION} \
-            lldb-${LLVM_VERSION} \
-            llvm-${LLVM_VERSION} \
-            clangd-${LLVM_VERSION} \
-            libclang-${LLVM_VERSION}-dev && \
-        update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${LLVM_VERSION} 100 && \
-        update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-${LLVM_VERSION} 100 && \
-        update-alternatives --install /usr/bin/llvm-config llvm-config /usr/bin/llvm-config-${LLVM_VERSION} 100 && \
-        update-alternatives --install /usr/bin/lld lld /usr/bin/lld-${LLVM_VERSION} 100 && \
-        update-alternatives --install /usr/bin/lldb lldb /usr/bin/lldb-${LLVM_VERSION} 100 && \
-        update-alternatives --install /usr/bin/clangd clangd /usr/bin/clangd-${LLVM_VERSION} 100; \
+            clang-${SELECTED_LLVM_VERSION} \
+            lld-${SELECTED_LLVM_VERSION} \
+            lldb-${SELECTED_LLVM_VERSION} \
+            llvm-${SELECTED_LLVM_VERSION} \
+            clangd-${SELECTED_LLVM_VERSION} \
+            libclang-${SELECTED_LLVM_VERSION}-dev && \
+        if [ -x "/usr/bin/clang-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${SELECTED_LLVM_VERSION} 100; fi && \
+        if [ -x "/usr/bin/clang++-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-${SELECTED_LLVM_VERSION} 100; fi && \
+        if [ -x "/usr/bin/llvm-config-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/llvm-config llvm-config /usr/bin/llvm-config-${SELECTED_LLVM_VERSION} 100; fi && \
+        if [ -x "/usr/bin/lld-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/lld lld /usr/bin/lld-${SELECTED_LLVM_VERSION} 100; fi && \
+        if [ -x "/usr/bin/lldb-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/lldb lldb /usr/bin/lldb-${SELECTED_LLVM_VERSION} 100; fi && \
+        if [ -x "/usr/bin/clangd-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clangd clangd /usr/bin/clangd-${SELECTED_LLVM_VERSION} 100; fi; \
     elif [ "${DISTRO_NAME}" = "centos" ]; then \
         yum install -y \
             clang \

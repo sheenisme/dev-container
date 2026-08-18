@@ -108,7 +108,7 @@ show_usage() {
     echo "  -o OS_VERSION    Specify OS version (default: ubuntu2204)"
     echo "                   Supported: ubuntu2004, ubuntu2204, ubuntu2404, centos7, centos8"
     echo "  -m MODE          Build mode: minimal or full (default: full)"
-        echo "  -b               Build image, run container, and query IP"
+    echo "  -b               Build image, run container, and query IP"
     echo "  -r               Run container and query IP (skip build)"
     echo "  -i               Query and print container IP only"
     echo "  -s               Stop and remove container"
@@ -223,6 +223,7 @@ build_image() {
     log "Building container image: $image_name with $container_runtime"
     log "Base image: $base_image"
     log "Build mode: $build_mode"
+    log "Distro args: name=$distro_name, version=$distro_version, codename=$distro_codename"
 
     # Build arguments
     build_args=(

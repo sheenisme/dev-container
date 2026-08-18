@@ -1,7 +1,7 @@
 # 📚 Documentation / 文档
 
-Welcome to the dev-docker documentation!  
-欢迎查阅 dev-docker 文档！
+Welcome to the dev-container documentation!  
+欢迎查阅 dev-container 文档！
 
 ## 📖 Available Documents / 可用文档
 
@@ -27,10 +27,10 @@ For the main documentation, please refer to the project root:
 ## 📋 Document Structure / 文档结构
 
 ```
-dev-docker/
+dev-container/
 ├── README.md                    # Main documentation (English)
 ├── README.zh-CN.md              # Main documentation (Chinese)
-├── Dockerfile                   # Docker image configuration
+├── Dockerfile                   # Container image configuration
 ├── setup.sh                     # Setup script
 └── docs/                        # Additional documentation
     ├── README.md                # This file

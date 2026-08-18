@@ -1,4 +1,4 @@
-name: Docker Development Environment CI
+name: Podman Development Container CI
 
 on:
   push:
@@ -14,6 +14,8 @@ on:
 env:
   # CI environment variable to control script behavior
   CI: true
+  CONTAINER_RUNTIME: podman
+  WORKSPACE_DIR: ${{ github.workspace }}/workspace
 
 jobs:
   build-and-test:
@@ -69,14 +71,12 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
       
-    - name: Set up Docker environment
+    - name: Set up Podman environment
       run: |
-        # Ensure Docker is running
-        sudo systemctl start docker
-        sudo systemctl enable docker
-        
-        # Add current user to docker group (though we'll use sudo for CI)
-        sudo usermod -aG docker $USER
+        sudo apt-get update
+        sudo apt-get install -y podman
+        podman --version
+        podman info
         
     - name: Free up disk space
       run: |
@@ -108,42 +108,40 @@ jobs:
     - name: Show configuration
       run: ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c
       
-    - name: Build Docker image and run container using setup.sh
+    - name: Build Podman image and run container using setup.sh
       id: build_and_run
       run: |
         # Create logs directory
         mkdir -p logs
-        
+
         # Use the setup script to build and run the container
-        ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b || {
+        CONTAINER_RUNTIME=podman WORKSPACE_DIR="${GITHUB_WORKSPACE}/workspace" ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b || {
           echo "Error: setup.sh failed with exit code $?"
           echo "SETUP SCRIPT ERROR" > logs/container_logs.txt
-          echo "Command './setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b' failed with exit code $?" >> logs/container_logs.txt
-          docker ps -a >> logs/container_logs.txt
-          docker images >> logs/container_logs.txt
-          echo "Docker daemon logs:" >> logs/container_logs.txt
-          sudo journalctl -u docker.service -n 50 >> logs/container_logs.txt 2>&1 || true
+          echo "Command 'CONTAINER_RUNTIME=podman WORKSPACE_DIR=\"${GITHUB_WORKSPACE}/workspace\" ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b' failed with exit code $?" >> logs/container_logs.txt
+          podman ps -a >> logs/container_logs.txt
+          podman images >> logs/container_logs.txt
           echo "FAILED=true" >> $GITHUB_ENV
           exit 1
         }
-        
+
         # Capture container name for later steps
         HOST_USER=$(whoami)
         CONTAINER_USER="sheen"
         CONTAINER_NAME="dev_${{ matrix.os_version }}_${{ matrix.build_mode }}_${CONTAINER_USER}"
-        
+
         if [ -z "$CONTAINER_NAME" ]; then
           echo "Error: Container not created or not running"
           echo "CONTAINER NOT FOUND" > logs/container_logs.txt
           echo "Container was not created or is not running" >> logs/container_logs.txt
-          echo "Docker containers:" >> logs/container_logs.txt
-          docker ps -a >> logs/container_logs.txt
-          echo "Docker images:" >> logs/container_logs.txt
-          docker images >> logs/container_logs.txt
+          echo "Podman containers:" >> logs/container_logs.txt
+          podman ps -a >> logs/container_logs.txt
+          echo "Podman images:" >> logs/container_logs.txt
+          podman images >> logs/container_logs.txt
           echo "FAILED=true" >> $GITHUB_ENV
           exit 1
         fi
-        
+
         echo "container_name=$CONTAINER_NAME" >> $GITHUB_OUTPUT
         echo "Container name: $CONTAINER_NAME"
         
@@ -151,13 +149,13 @@ jobs:
       id: container_ip
       run: |
         # Use setup.sh to query IP
-        ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -i
-        
-        # Also capture IP for later steps
+        CONTAINER_RUNTIME=podman WORKSPACE_DIR="${GITHUB_WORKSPACE}/workspace" ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -i
+
+        # Also capture IP for later steps if Podman exposes one
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        CONTAINER_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$CONTAINER_NAME")
+        CONTAINER_IP=$(podman inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)
         echo "container_ip=$CONTAINER_IP" >> $GITHUB_OUTPUT
-        echo "Container IP: $CONTAINER_IP"
+        echo "Container IP: ${CONTAINER_IP:-not available}"
         
     - name: Verify container is running
       if: steps.build_and_run.outputs.container_name != ''
@@ -166,11 +164,11 @@ jobs:
         echo "Verifying container: $CONTAINER_NAME"
         
         # Check container status
-        docker ps --filter "name=$CONTAINER_NAME"
-        
+        podman ps --filter "name=$CONTAINER_NAME"
+
         # Check container logs
         echo "Container logs:"
-        docker logs "$CONTAINER_NAME" || true
+        podman logs "$CONTAINER_NAME" || true
         
     - name: Test container basic functionality
       if: steps.build_and_run.outputs.container_name != ''
@@ -180,10 +178,10 @@ jobs:
         echo "Testing container functionality..."
         
         # Test if SSH service is running
-        docker exec "$CONTAINER_NAME" systemctl status ssh || docker exec "$CONTAINER_NAME" service ssh status || docker exec "$CONTAINER_NAME" ps aux | grep sshd
-        
+        podman exec "$CONTAINER_NAME" systemctl status ssh || podman exec "$CONTAINER_NAME" service ssh status || podman exec "$CONTAINER_NAME" ps aux | grep sshd
+
         # Test SSH port is listening
-        docker exec "$CONTAINER_NAME" netstat -tlnp | grep :22 || docker exec "$CONTAINER_NAME" ss -tlnp | grep :22
+        podman exec "$CONTAINER_NAME" netstat -tlnp | grep :22 || podman exec "$CONTAINER_NAME" ss -tlnp | grep :22
         
     - name: Test user environment
       id: test_user_env
@@ -197,27 +195,27 @@ jobs:
         
         # Test user home directory structure
         echo "Checking user home directory:"
-        docker exec "$CONTAINER_NAME" ls -la /home/sheen/ > logs/home_dir.log 2>&1
+        podman exec "$CONTAINER_NAME" ls -la /home/sheen/ > logs/home_dir.log 2>&1
         cat logs/home_dir.log
-        
+
         # Test workspace directory mount
         echo "Testing workspace mount:"
-        docker exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1 || echo "Workspace mount issue detected" >> logs/workspace_mount.log
+        podman exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1 || echo "Workspace mount issue detected" >> logs/workspace_mount.log
         cat logs/workspace_mount.log
-        
+
         # Create container info and logs early for debugging
         echo "Container information:" > logs/container_info.txt
-        docker inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
-        docker logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
+        podman inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
+        podman logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         
         # Test shell based on build mode
         if [ "$BUILD_MODE" = "full" ]; then
           echo "Testing ZSH setup (full mode):"
           {
-            docker exec "$CONTAINER_NAME" which zsh || echo "ZSH binary not found"
-            docker exec -u sheen "$CONTAINER_NAME" bash -c 'echo $SHELL' || echo "Failed to check default shell"
-            docker exec -u sheen "$CONTAINER_NAME" zsh -c 'echo "ZSH works"' || echo "ZSH execution failed"
-            docker exec -u sheen "$CONTAINER_NAME" test -f ~/.zshrc && echo "ZSH config exists" || echo "ZSH config not found"
+            podman exec "$CONTAINER_NAME" which zsh || echo "ZSH binary not found"
+            podman exec -u sheen "$CONTAINER_NAME" bash -c 'echo $SHELL' || echo "Failed to check default shell"
+            podman exec -u sheen "$CONTAINER_NAME" zsh -c 'echo "ZSH works"' || echo "ZSH execution failed"
+            podman exec -u sheen "$CONTAINER_NAME" test -f ~/.zshrc && echo "ZSH config exists" || echo "ZSH config not found"
           } > logs/shell_test.log 2>&1
           cat logs/shell_test.log
           
@@ -230,9 +228,9 @@ jobs:
         else
           echo "Testing Bash setup (minimal mode):"
           {
-            docker exec "$CONTAINER_NAME" which bash || echo "Bash binary not found"
-            docker exec -u sheen "$CONTAINER_NAME" bash -c 'echo "Bash works"' || echo "Bash execution failed"
-            docker exec "$CONTAINER_NAME" which zsh && echo "WARNING: ZSH found in minimal mode" || echo "ZSH correctly not installed"
+            podman exec "$CONTAINER_NAME" which bash || echo "Bash binary not found"
+            podman exec -u sheen "$CONTAINER_NAME" bash -c 'echo "Bash works"' || echo "Bash execution failed"
+            podman exec "$CONTAINER_NAME" which zsh && echo "WARNING: ZSH found in minimal mode" || echo "ZSH correctly not installed"
           } > logs/shell_test.log 2>&1
           cat logs/shell_test.log
           
@@ -254,10 +252,10 @@ jobs:
         # Test basic tools (available in all modes)
         echo "Testing development tools:"
         {
-          docker exec "$CONTAINER_NAME" which gcc || echo "gcc not found"
-          docker exec "$CONTAINER_NAME" which python3 || echo "python3 not found"
-          docker exec "$CONTAINER_NAME" which git || echo "git not found"
-          docker exec "$CONTAINER_NAME" which cmake || echo "cmake not found"
+          podman exec "$CONTAINER_NAME" which gcc || echo "gcc not found"
+          podman exec "$CONTAINER_NAME" which python3 || echo "python3 not found"
+          podman exec "$CONTAINER_NAME" which git || echo "git not found"
+          podman exec "$CONTAINER_NAME" which cmake || echo "cmake not found"
         } > logs/dev_tools.log 2>&1
         cat logs/dev_tools.log
         
@@ -265,14 +263,14 @@ jobs:
         if [ "$BUILD_MODE" = "full" ]; then
           echo "Testing LLVM/Clang installation (full mode):"
           {
-            docker exec "$CONTAINER_NAME" which clang || echo "clang not found in full mode"
-            docker exec "$CONTAINER_NAME" clang --version || echo "clang version check failed"
+            podman exec "$CONTAINER_NAME" which clang || echo "clang not found in full mode"
+            podman exec "$CONTAINER_NAME" clang --version || echo "clang version check failed"
           } > logs/llvm.log 2>&1
           cat logs/llvm.log
         else
           echo "Testing LLVM/Clang absence (minimal mode):"
           {
-            docker exec "$CONTAINER_NAME" which clang && echo "WARNING: clang found in minimal mode" || echo "clang correctly not installed"
+            podman exec "$CONTAINER_NAME" which clang && echo "WARNING: clang found in minimal mode" || echo "clang correctly not installed"
           } > logs/llvm.log 2>&1
           cat logs/llvm.log
         fi
@@ -280,7 +278,7 @@ jobs:
         # Test for conda (only in full mode)
         if [ "$BUILD_MODE" = "full" ]; then
           echo "Testing conda installation (full mode):"
-          docker exec -u sheen "$CONTAINER_NAME" bash -c '[ -d "$HOME/miniconda3" ] && echo "Miniconda directory exists" || echo "Miniconda not installed"' > logs/conda.log 2>&1
+          podman exec -u sheen "$CONTAINER_NAME" bash -c '[ -d "$HOME/miniconda3" ] && echo "Miniconda directory exists" || echo "Miniconda not installed"' > logs/conda.log 2>&1
         else
           echo "Skipping conda test (minimal mode)"
           echo "Conda not expected in minimal mode" > logs/conda.log
@@ -299,14 +297,14 @@ jobs:
           # Check if zsh helper functions are defined
           echo "Testing helper functions:"
           {
-            docker exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_omz' || echo "Helper install_omz not defined, but continuing"
-            docker exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_zsh_plugins' || echo "Helper install_zsh_plugins not defined, but continuing"
+            podman exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_omz' || echo "Helper install_omz not defined, but continuing"
+            podman exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_zsh_plugins' || echo "Helper install_zsh_plugins not defined, but continuing"
           } > logs/helper_functions.log 2>&1
           cat logs/helper_functions.log
           
           # Check if Oh My Zsh is installed
           echo "Checking Oh My Zsh installation:"
-          docker exec -u sheen "$CONTAINER_NAME" zsh -c '[ -d "$HOME/.oh-my-zsh" ] && echo "Oh My Zsh installed" || echo "Oh My Zsh not installed (using fallback)"' > logs/omz.log 2>&1
+          podman exec -u sheen "$CONTAINER_NAME" zsh -c '[ -d "$HOME/.oh-my-zsh" ] && echo "Oh My Zsh installed" || echo "Oh My Zsh not installed (using fallback)"' > logs/omz.log 2>&1
           cat logs/omz.log
         else
           echo "Skipping helper function tests (minimal mode - no ZSH)"
@@ -326,12 +324,12 @@ jobs:
         {
           # Check SSH directory permissions
           echo "SSH directory permissions:"
-          docker exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/
-          docker exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/authorized_keys || echo "authorized_keys not found or not accessible"
-          
+          podman exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/
+          podman exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/authorized_keys || echo "authorized_keys not found or not accessible"
+
           # Check sudo access
           echo "Sudo access check:"
-          docker exec -u sheen "$CONTAINER_NAME" sudo -l || echo "Sudo verification failed but continuing"
+          podman exec -u sheen "$CONTAINER_NAME" sudo -l || echo "Sudo verification failed but continuing"
         } > logs/security.log 2>&1
         cat logs/security.log
         
@@ -358,9 +356,9 @@ jobs:
           CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
           if [[ -n "$CONTAINER_NAME" ]]; then
             echo "Container: $CONTAINER_NAME" >> logs/combined.log
-            docker ps -a --filter "name=$CONTAINER_NAME" --format "{{.ID}} {{.Image}} {{.Status}}" >> logs/combined.log
-            docker inspect "$CONTAINER_NAME" --format "{{.State.Status}}" >> logs/combined.log
-            docker logs "$CONTAINER_NAME" >> logs/combined.log 2>&1 || echo "Failed to get container logs" >> logs/combined.log
+            podman ps -a --filter "name=$CONTAINER_NAME" --format "{{.ID}} {{.Image}} {{.Status}}" >> logs/combined.log
+            podman inspect "$CONTAINER_NAME" --format "{{.State.Status}}" >> logs/combined.log
+            podman logs "$CONTAINER_NAME" >> logs/combined.log 2>&1 || echo "Failed to get container logs" >> logs/combined.log
           else
             echo "Container not created or name not captured" >> logs/combined.log
           fi
@@ -389,17 +387,17 @@ jobs:
         # Export container info for debugging (append if files already exist)
         if [ ! -f logs/container_info.txt ]; then
           echo "Container information:" > logs/container_info.txt
-          docker inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
+          podman inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
         fi
-        
+
         if [ ! -f logs/container_logs.txt ]; then
           # Save container logs
-          docker logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
+          podman logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         fi
-        
+
         # Add additional diagnostics
-        echo "Docker info:" >> logs/container_info.txt
-        docker info >> logs/container_info.txt 2>&1 || true
+        echo "Podman info:" >> logs/container_info.txt
+        podman info >> logs/container_info.txt 2>&1 || true
         
     - name: Upload artifacts on failure 
       if: failure() || env.FAILED == 'true'
@@ -427,9 +425,9 @@ jobs:
         
         # Verify cleanup
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        if docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+        if podman ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
           echo "Warning: Container wasn't removed by setup.sh, removing manually"
-          docker rm -f "$CONTAINER_NAME" || true
+          podman rm -f "$CONTAINER_NAME" || true
         fi
         
     - name: Show final disk usage
@@ -438,8 +436,8 @@ jobs:
         echo "Final disk usage:"
         df -h
         
-        echo "Docker images:"
-        docker images
-        
-        echo "Docker containers:"
-        docker ps -a
+        echo "Podman images:"
+        podman images
+
+        echo "Podman containers:"
+        podman ps -a

@@ -1,18 +1,18 @@
-🚀 **Welcome to the Development Docker Environment project!**  
-This repository provides a highly customizable Docker-based development environment with pre-installed tools and convenient scripts.  
+🚀 **Welcome to the Development Container Environment project!**  
+This repository provides a highly customizable development container environment with Podman-first defaults, Docker compatibility, and convenient scripts for building and managing development containers.  
 **We welcome everyone to contribute, improve, and keep this project up to date together!**
 
-🚀 **欢迎来到开发用 Docker 环境项目！**  
-本仓库提供了高度可定制的 Docker 开发环境，内置常用工具和便捷脚本。  
+🚀 **欢迎来到开发用容器环境项目！**  
+本仓库提供了高度可定制的开发容器环境，默认优先使用 Podman，同时兼容 Docker，并内置了便捷脚本用于构建和管理开发容器。  
 **欢迎大家共同参与、完善和持续更新本项目！**
 
 [🇬🇧 English](README.md) | [🇨🇳 中文](README.zh-CN.md)
 
 ---
 
-# 🐳 开发用 Docker 环境
+# 🐳 开发用容器环境
 
-一个定制化的 Docker 开发环境，预装了常用开发工具，设计为易于设置且具有高可靠性。
+一个定制化的开发容器环境，预装了常用开发工具，设计为易于设置、适合 Podman 和 Docker 两种工作流，并保持高可用性。
 
 **📚 文档导航：**
 - [快速入门指南](docs/QUICKSTART.md) - 3步快速开始
@@ -22,8 +22,25 @@ This repository provides a highly customizable Docker-based development environm
 
 ## 📦 前置条件
 
-- 已正确安装并配置 Docker
-- 当前用户已加入 docker 用户组或具备 root 权限
+- 默认优先使用 Podman
+- Docker 作为兼容备选方案，也支持显式指定
+- Podman 场景下，需要可用的 podman/rootless 配置
+- Docker 场景下，当前用户需加入 docker 用户组或具备 root 权限
+
+### 运行时行为
+
+- 默认运行时优先级：`podman` → `docker`
+- 默认挂载工作目录：
+  - Docker：`/home/$(whoami)/workspace`
+  - Podman：`/var/lib/podman/$(whoami)/mounts/workspace`
+- 也可以通过 `WORKSPACE_DIR` 覆盖，或使用 `-p` 显式指定运行时
+
+### Docker 与 Podman 对比
+
+| 运行时 | 默认行为 | 典型用途 |
+|--------|----------|----------|
+| Podman | 默认优先 | 无根容器开发、Linux 现代工作流 |
+| Docker | 兼容支持 | 传统 Docker 开发环境 |
 
 ---
 
@@ -36,12 +53,20 @@ This repository provides a highly customizable Docker-based development environm
 chmod +x setup.sh
 
 # 使用默认设置运行（Ubuntu 22.04，完整模式）
+# 默认优先使用 Podman
 ./setup.sh
+
+# 显式强制使用 Podman
+CONTAINER_RUNTIME=podman ./setup.sh
+
+# 需要时显式使用 Docker
+CONTAINER_RUNTIME=docker ./setup.sh
 
 # 或者指定操作系统版本和构建模式
 ./setup.sh -o ubuntu2404 -m full       # Ubuntu 24.04，完整模式
 ./setup.sh -o ubuntu2004 -m minimal    # Ubuntu 20.04，精简模式
 ./setup.sh -o centos8 -m full          # CentOS Stream 8，完整模式
+./setup.sh -p podman -o ubuntu2204 -b
 ```
 
 ### 构建模式
@@ -84,6 +109,7 @@ chmod +x setup.sh
 | `-i` | 仅显示容器 IP                  |
 | `-s` | 停止并删除容器                 |
 | `-c` | 显示当前配置信息               |
+| `-p RUNTIME` | 选择运行时：`docker` 或 `podman` |
 | `-l` | 列出可用的操作系统版本         |
 | `-h` | 显示帮助信息                   |
 
@@ -109,45 +135,46 @@ chmod +x setup.sh
 ### 环境变量
 
 - 可通过设置 `HTTP_PROXY` 和 `HTTPS_PROXY` 环境变量为构建和运行配置代理。
+- 可通过 `CONTAINER_RUNTIME` 设为 `docker` 或 `podman` 覆盖自动检测。
+- 可通过 `WORKSPACE_DIR` 覆盖默认宿主机工作区挂载目录。
 
 ## ⚠️ 注意
 
 > **默认容器用户密码为 `123456`。**  
 > 你可以在构建/运行容器前，编辑 `setup.sh` 顶部的变量，自定义容器用户名、密码、镜像名、容器名等参数。
 
-> **通过跳板机（宿主机）SSH 访问 Docker 容器：**
+> **通过跳板机（宿主机）SSH 访问容器：**
 >
-> 如果你的开发主机在跳板机（也叫 bastion/宿主机）之后，可以分两步连接到 Docker 容器：
->
-> 1. **先 SSH 到跳板机（宿主机）**
-> 2. **再从跳板机 SSH 到你的 Docker 容器**
->
-> 推荐在本地 `~/.ssh/config` 文件中添加如下配置，简化操作：
+> 对于 Podman，推荐使用以下代理方式通过跳板机访问容器，配置如下：
 >
 > ```ssh-config
-> Host my-docker
+> ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
+> ```
+>
+> 示例 SSH 配置：
+>
+> ```ssh-config
+> Host dev-container
 >     HostName <container_ip>
 >     User sheen
 >     Port 22
->     ProxyJump my-jump
+>     ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
 >
-> Host my-jump
+> Host cyclab-server
 >     HostName <jump_host_ip>
 >     User <your_jump_host_user>
 >     Port 22
 > ```
 >
-> - `<container_ip>` 替换为你的 Docker 容器 IP（见下方"SSH 连接"部分获取）。
+> - `<container_ip>` 替换为你的容器 IP。
 > - `<jump_host_ip>` 和 `<your_jump_host_user>` 替换为跳板机的 IP 和用户名。
-> - 保存后，你可以直接在本地终端输入：
+> - 保存后，可直接连接：
 >
 > ```shell
-> ssh my-docker
+> ssh dev-container
 > ```
 >
-> 这样会自动通过跳板机转发连接到 Docker 容器。请确保跳板机能访问容器 IP，且容器 22 端口已开放。
->
-> **小贴士：** 如果你用密钥认证，可以在对应 `Host` 下加一行 `IdentityFile ~/.ssh/your_key`。
+> Docker 仍然支持常规的直接连接或 `ProxyJump` 方案，但本项目默认推荐使用 Podman 方式。
 
 ---
 
@@ -171,22 +198,20 @@ chmod +x setup.sh
 ### 容器管理
 
 ```shell
-# 列出当前用户的所有容器
+# Podman 流程（默认）
+podman ps --filter "label=user=$container_user_name"
+podman start $container_name
+podman stop $container_name
+podman exec -it $container_name zsh
+podman logs $container_name
+podman rm -f $container_name
+
+# Docker 流程（可选，显式指定运行时）
 docker ps --filter "label=user=$container_user_name"
-
-# 启动已停止的容器
 docker start $container_name
-
-# 停止正在运行的容器
 docker stop $container_name
-
-# 进入容器 shell
 docker exec -it $container_name zsh
-
-# 查看容器日志
 docker logs $container_name
-
-# 删除容器（不再需要时）
 docker rm -f $container_name
 ```
 
@@ -196,9 +221,13 @@ docker rm -f $container_name
 # 使用脚本获取容器 IP 地址
 ./setup.sh -i
 
-# 手动方式获取容器 IP
-container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
+# Podman SSH 示例
+container_ip=$(podman inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "容器 IP: $container_ip"
+echo "SSH 连接命令: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
+
+# Docker SSH 示例
+container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "SSH 连接命令: ssh $container_user_name@$container_ip"
 ```
 

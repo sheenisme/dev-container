@@ -7,15 +7,17 @@
 ## English
 
 ### Prerequisites
-- Docker installed and running
-- User in docker group or root access
+- Podman preferred by default
+- Docker supported as fallback or explicit runtime
+- For Podman: working podman/rootless setup
+- For Docker: user in docker group or root access
 
 ### Quick Start (3 Steps)
 
 #### 1. Clone and Navigate
 ```bash
-git clone <your-repo-url>
-cd dev-docker
+git clone https://github.com/sheenisme/dev-container.git
+cd dev-container
 chmod +x setup.sh
 ```
 
@@ -90,15 +92,17 @@ chmod +x setup.sh
 ## 中文
 
 ### 前置条件
-- 已安装并运行 Docker
-- 用户在 docker 组或具有 root 权限
+- 默认优先使用 Podman
+- Docker 兼容支持，可按需显式指定
+- Podman 场景需具备可用的 rootless 或 machine 配置
+- Docker 场景下，用户在 docker 组或具有 root 权限
 
 ### 快速开始（3 步）
 
 #### 1. 克隆并进入目录
 ```bash
-git clone <your-repo-url>
-cd dev-docker
+git clone https://github.com/sheenisme/dev-container.git
+cd dev-container
 chmod +x setup.sh
 ```
 

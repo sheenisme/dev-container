@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # -----------------------------------------------
-# Development Docker Environment Setup Script
+# Development Container Environment Setup Script
 # -----------------------------------------------
 
 # Exit on any error
@@ -25,7 +25,50 @@ host_user_name=$(whoami)                          # Auto-detect current user
 host_user_id=$(id -u)                             # Get current user ID
 host_group_id=$(id -g)                            # Get current user group ID
 host_home_dir=$(eval echo ~$host_user_name)       # Get home directory
-workspace_dir="$host_home_dir/workspace"          # Workspace directory
+
+# Container runtime selection (Podman first by default)
+container_runtime="${CONTAINER_RUNTIME:-}"
+if [ -z "$container_runtime" ]; then
+    if command -v podman >/dev/null 2>&1; then
+        container_runtime="podman"
+    elif command -v docker >/dev/null 2>&1; then
+        container_runtime="docker"
+    else
+        error "Neither Docker nor Podman is installed on this host."
+        exit 1
+    fi
+fi
+
+if [ "$container_runtime" != "docker" ] && [ "$container_runtime" != "podman" ]; then
+    error "Unsupported container runtime: $container_runtime (supported: docker, podman)"
+    exit 1
+fi
+
+# Default workspace directory depends on the container runtime
+resolve_workspace_dir() {
+    if [ -n "${WORKSPACE_DIR:-}" ]; then
+        workspace_dir="$WORKSPACE_DIR"
+        return
+    fi
+
+    if [ "$container_runtime" = "podman" ]; then
+        if [ "${CI:-}" = "true" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+            if [ -n "${GITHUB_WORKSPACE:-}" ]; then
+                workspace_dir="${GITHUB_WORKSPACE}/workspace"
+            else
+                workspace_dir="${host_home_dir}/workspace"
+            fi
+        elif [ -d "/var/lib/podman" ] && [ -w "/var/lib/podman" ]; then
+            workspace_dir="/var/lib/podman/$host_user_name/mounts/workspace"
+        else
+            workspace_dir="${host_home_dir}/workspace"
+        fi
+    else
+        workspace_dir="$host_home_dir/workspace"
+    fi
+}
+
+resolve_workspace_dir
 
 # Derived configuration
 container_user_name="sheen"                            # Container user name
@@ -63,11 +106,12 @@ show_usage() {
     echo "  -o OS_VERSION    Specify OS version (default: ubuntu2204)"
     echo "                   Supported: ubuntu2004, ubuntu2204, ubuntu2404, centos7, centos8"
     echo "  -m MODE          Build mode: minimal or full (default: full)"
-    echo "  -b               Build image, run container, and query IP"
+        echo "  -b               Build image, run container, and query IP"
     echo "  -r               Run container and query IP (skip build)"
     echo "  -i               Query and print container IP only"
     echo "  -s               Stop and remove container"
     echo "  -c               Show current configuration"
+    echo "  -p RUNTIME       Container runtime: docker or podman (default priority: podman)"
     echo "  -l               List available OS versions"
     echo "  -h               Display this help message"
     echo ""
@@ -76,6 +120,8 @@ show_usage() {
     echo "Environment variables:"
     echo "  HTTP_PROXY       HTTP proxy URL (optional)"
     echo "  HTTPS_PROXY      HTTPS proxy URL (optional)"
+    echo "  CONTAINER_RUNTIME  Container runtime override: docker or podman"
+    echo "  WORKSPACE_DIR      Override the host workspace mount directory"
     echo ""
     echo "Examples:"
     echo "  $0 -o ubuntu2004 -m minimal -b    # Build Ubuntu 20.04 minimal image"
@@ -104,6 +150,7 @@ show_config() {
     container_name="dev_${os_version}_${build_mode}_${container_user_name}"
     
     log "Current Configuration:"
+    echo "  Container runtime: $container_runtime"
     echo "  OS version: $os_version"
     echo "  Base image: $base_image"
     echo "  Build mode: $build_mode"
@@ -117,27 +164,27 @@ show_config() {
     echo "  HTTPS proxy: ${https_proxy:-'not set'}"
 }
 
-# Function to check Docker installation
-check_docker() {
-    if ! command -v docker &> /dev/null; then
-        error "Docker is not installed. Please install Docker first."
+# Function to check container runtime availability
+check_container_runtime() {
+    if ! command -v "$container_runtime" &> /dev/null; then
+        error "Container runtime '$container_runtime' is not installed. Please install it first."
         exit 1
     fi
 
-    # Check if Docker daemon is running
-    if ! docker info >/dev/null 2>&1; then
-        error "Docker daemon is not running. Please start Docker."
+    # Check if the runtime daemon is running
+    if ! "$container_runtime" info >/dev/null 2>&1; then
+        error "Container runtime '$container_runtime' is not running or not available."
         exit 1
     fi
 
-    # Check if user is in docker group or is root
-    if ! (groups | grep -q docker) && [ "$(id -u)" -ne 0 ]; then
+    # Docker-specific permissions check
+    if [ "$container_runtime" = "docker" ] && ! (groups | grep -q docker) && [ "$(id -u)" -ne 0 ]; then
         error "Current user is not in the docker group and not root."
         error "Please run 'sudo usermod -aG docker $USER' and log out and back in."
         exit 1
     fi
 
-    log "Docker check passed"
+    log "Container runtime check passed: $container_runtime"
 }
 
 # Function to ensure workspace directory exists
@@ -167,7 +214,7 @@ build_image() {
     # Generate image name
     image_name="dev_${os_version}_${build_mode}_${host_user_name}"
     
-    log "Building Docker image: $image_name"
+    log "Building container image: $image_name with $container_runtime"
     log "Base image: $base_image"
     log "Build mode: $build_mode"
 
@@ -194,11 +241,11 @@ build_image() {
         build_args+=(--build-arg "HTTPS_PROXY=$https_proxy")
     fi
 
-    # Build Docker image
-    if docker build "${build_args[@]}" .; then
-        log "Docker image built successfully"
+    # Build container image
+    if "$container_runtime" build "${build_args[@]}" .; then
+        log "Container image built successfully"
     else
-        error "Docker build failed"
+        error "Container build failed"
         exit 1
     fi
 }
@@ -210,19 +257,19 @@ run_container() {
     container_name="dev_${os_version}_${build_mode}_${container_user_name}"
     
     # Check if container with the same name already exists
-    if docker ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
+    if "$container_runtime" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
         warn "Container '$container_name' already exists."
         
         # In CI environment, automatically remove
         if [ "${CI}" = "true" ]; then
             log "CI environment detected, automatically removing existing container..."
-            docker rm -f "$container_name" || { error "Failed to remove container"; exit 1; }
+            "$container_runtime" rm -f "$container_name" || { error "Failed to remove container"; exit 1; }
         else
             read -p "Do you want to remove it and create a new one? (y/n): " -n 1 -r
             echo
             if [[ $REPLY =~ ^[Yy]$ ]]; then
                 log "Removing existing container..."
-                docker rm -f "$container_name" || { error "Failed to remove container"; exit 1; }
+                "$container_runtime" rm -f "$container_name" || { error "Failed to remove container"; exit 1; }
             else
                 warn "Exiting without creating a new container."
                 exit 0
@@ -232,7 +279,7 @@ run_container() {
 
     ensure_workspace
     
-    log "Running Docker container: $container_name"
+    log "Running container: $container_name via $container_runtime"
 
     # Container workspace directory
     container_workspace_dir="$workspace_dir/$container_name"
@@ -251,23 +298,28 @@ run_container() {
         -v "$container_workspace_dir:/home/$container_user_name/workspace"
     )
 
-    # Add GPU support if nvidia-docker is available
-    if command -v nvidia-docker &> /dev/null || docker info 2>/dev/null | grep -q nvidia; then
-        run_args+=(--runtime=nvidia --gpus all)
+    # Add GPU support if the runtime can expose it
+    if [ "$container_runtime" = "docker" ]; then
+        if command -v nvidia-docker &> /dev/null || "$container_runtime" info 2>/dev/null | grep -q nvidia; then
+            run_args+=(--runtime=nvidia --gpus all)
+            log "GPU support enabled"
+        fi
+    elif [ "$container_runtime" = "podman" ] && command -v nvidia-smi >/dev/null 2>&1; then
+        run_args+=(--device nvidia.com/gpu=all)
         log "GPU support enabled"
     fi
 
     # Run the container
-    if docker run "${run_args[@]}" "$image_name"; then
+    if "$container_runtime" run "${run_args[@]}" "$image_name"; then
         log "Container successfully created and started"
     else
-        error "Docker run failed"
+        error "Container run failed"
         exit 1
     fi
 
     # Display container information
     log "Container information:"
-    docker ps --filter "name=$container_name" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+    "$container_runtime" ps --filter "name=$container_name" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 }
 
 # Function to query and display container IP
@@ -276,22 +328,33 @@ query_ip() {
     container_name="dev_${os_version}_${build_mode}_${container_user_name}"
     
     # Check if container exists and is running
-    if ! docker ps --format '{{.Names}}' | grep -q "^${container_name}$"; then
+    if ! "$container_runtime" ps --format '{{.Names}}' | grep -q "^${container_name}$"; then
         error "Container '$container_name' is not running"
         return 1
     fi
 
     # Get container IP address
-    container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name")
+    if [ "$container_runtime" = "podman" ]; then
+        container_ip=$(podman inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$container_name" 2>/dev/null || true)
+        if [ -z "$container_ip" ]; then
+            container_ip=$(podman port "$container_name" 22/tcp 2>/dev/null | head -n 1 | awk -F: '{print $1}' || true)
+        fi
+    else
+        container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name" 2>/dev/null || true)
+    fi
 
     if [ -n "$container_ip" ]; then
         log "Container IP: $container_ip"
-        log "SSH command: ssh $container_user_name@$container_ip"
+        if [ "$container_runtime" = "podman" ]; then
+            log "SSH command: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
+        else
+            log "SSH command: ssh $container_user_name@$container_ip"
+        fi
         
         # Log container info for future reference
         echo "$(date): $container_name info: $container_user_name@$container_ip"
     else
-        warn "Could not retrieve container IP address"
+        warn "Could not retrieve container IP address; podman/rootless networking does not expose direct IP in this environment"
     fi
 }
 
@@ -300,9 +363,9 @@ stop_container() {
     # Generate container name based on configuration
     container_name="dev_${os_version}_${build_mode}_${container_user_name}"
     
-    if docker ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
+    if "$container_runtime" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
         log "Stopping and removing container: $container_name"
-        docker rm -f "$container_name"
+        "$container_runtime" rm -f "$container_name"
         log "Container removed successfully"
     else
         warn "Container '$container_name' does not exist"
@@ -311,7 +374,7 @@ stop_container() {
 
 # Parse command line options
 mode="all"
-while getopts "o:m:bricslh" opt; do
+while getopts "o:m:p:bricslh" opt; do
     case ${opt} in
         o )
             os_version="$OPTARG"
@@ -325,6 +388,13 @@ while getopts "o:m:bricslh" opt; do
             build_mode="$OPTARG"
             if [ "$build_mode" != "minimal" ] && [ "$build_mode" != "full" ]; then
                 error "Invalid build mode: $build_mode (must be 'minimal' or 'full')"
+                exit 1
+            fi
+            ;;
+        p )
+            container_runtime="$OPTARG"
+            if [ "$container_runtime" != "docker" ] && [ "$container_runtime" != "podman" ]; then
+                error "Unsupported container runtime: $container_runtime (supported: docker, podman)"
                 exit 1
             fi
             ;;
@@ -358,8 +428,11 @@ while getopts "o:m:bricslh" opt; do
     esac
 done
 
+# Re-evaluate workspace directory after runtime override
+resolve_workspace_dir
+
 # Main execution based on mode
-check_docker
+check_container_runtime
 
 case $mode in
     "all")

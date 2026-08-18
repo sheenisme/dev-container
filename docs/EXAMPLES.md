@@ -1,4 +1,4 @@
-# dev-docker 配置示例 / Configuration Examples
+# dev-container 配置示例 / Configuration Examples
 
 ## 快速开始示例 / Quick Start Examples
 

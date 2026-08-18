@@ -1,18 +1,18 @@
-🚀 **Welcome to the Development Docker Environment project!**  
-This repository provides a highly customizable Docker-based development environment with pre-installed tools and convenient scripts.  
+🚀 **Welcome to the Development Container Environment project!**  
+This repository provides a highly customizable development container environment with Podman-first defaults, Docker compatibility, and convenient scripts for building and managing development containers.  
 **We welcome everyone to contribute, improve, and keep this project up to date together!**
 
-🚀 **欢迎来到开发用 Docker 环境项目！**  
-本仓库提供了高度可定制的 Docker 开发环境，内置常用工具和便捷脚本。  
+🚀 **欢迎来到开发用容器环境项目！**  
+本仓库提供了高度可定制的开发容器环境，默认优先使用 Podman，同时兼容 Docker，并内置了便捷脚本用于构建和管理开发容器。  
 **欢迎大家共同参与、完善和持续更新本项目！**
 
 [🇬🇧 English](README.md) | [🇨🇳 中文](README.zh-CN.md)
 
 ---
 
-# 🐳 Development Docker Environment
+# 🐳 Development Container Environment
 
-A customized Docker development environment with pre-installed development tools, designed to be resilient and easy to set up.
+A customized development container environment with pre-installed tools, designed to be resilient, easy to set up, and friendly to both Podman and Docker workflows.
 
 **📚 Documentation:**
 - [Quick Start Guide](docs/QUICKSTART.md) - Get started in 3 steps
@@ -22,8 +22,25 @@ A customized Docker development environment with pre-installed development tools
 
 ## 📦 Prerequisites
 
-- Docker installed and properly configured
-- User added to the docker group or root privileges
+- Podman is the default preferred runtime
+- Docker is also supported as a fallback or explicit runtime choice
+- For Podman: working Podman rootless setup or Podman machine
+- For Docker: user added to the docker group or root privileges
+
+### Runtime behavior
+
+- Default runtime priority: `podman` → `docker`
+- Default workspace mount:
+  - Docker: `/home/$(whoami)/workspace`
+  - Podman: `/var/lib/podman/$(whoami)/mounts/workspace`
+- You can override with `WORKSPACE_DIR` or `-p` to select the runtime explicitly
+
+### Docker vs Podman
+
+| Runtime | Default behavior | Typical use |
+|--------|------------------|-------------|
+| Podman | Preferred by default | Rootless container development, modern Linux workflows |
+| Docker | Supported fallback | Traditional Docker-based development setups |
 
 ---
 
@@ -36,12 +53,20 @@ The easiest way to set up the environment is to use the provided setup script:
 chmod +x setup.sh
 
 # Run the setup script with default settings (Ubuntu 22.04, full mode)
+# Podman is preferred by default
 ./setup.sh
+
+# Force Podman explicitly
+CONTAINER_RUNTIME=podman ./setup.sh
+
+# Explicitly use Docker when needed
+CONTAINER_RUNTIME=docker ./setup.sh
 
 # Or specify OS version and build mode
 ./setup.sh -o ubuntu2404 -m full       # Ubuntu 24.04, full mode
 ./setup.sh -o ubuntu2004 -m minimal    # Ubuntu 20.04, minimal mode
 ./setup.sh -o centos8 -m full          # CentOS Stream 8, full mode
+./setup.sh -p podman -o ubuntu2204 -b
 ```
 
 ### Build Modes
@@ -84,6 +109,7 @@ You can use the following options with `setup.sh`:
 | `-i`   | Show container IP only                      |
 | `-s`   | Stop and remove the container               |
 | `-c`   | Show current configuration                  |
+| `-p RUNTIME` | Select runtime: `docker` or `podman`   |
 | `-l`   | List available OS versions                  |
 | `-h`   | Display help message                        |
 
@@ -109,6 +135,8 @@ You can use the following options with `setup.sh`:
 ### Environment Variables
 
 - `HTTP_PROXY` and `HTTPS_PROXY` can be set to configure proxy for build and runtime.
+- `CONTAINER_RUNTIME` can be set to `docker` or `podman` to override auto-detection.
+- `WORKSPACE_DIR` can be set to override the default host workspace mount location.
 
 ## ⚠️ Note
 
@@ -117,37 +145,36 @@ You can use the following options with `setup.sh`:
 
 > **SSH Access via Jump Host (Bastion Host):**
 >
-> If your development host is behind a jump host, you can connect to the Docker container in two steps:
->
-> 1. **SSH to the jump host**
-> 2. **SSH from the jump host to your Docker container**
->
-> To simplify this, you can use an SSH config file (usually at `~/.ssh/config`) like this:
+> For Podman, the recommended SSH pattern is to proxy through the bastion host using the Podman rootless-netns tunnel. The required SSH proxy command is:
 >
 > ```ssh-config
-> Host my-docker
+> ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
+> ```
+>
+> Example SSH config:
+>
+> ```ssh-config
+> Host dev-container
 >     HostName <container_ip>
 >     User sheen
 >     Port 22
->     ProxyJump my-jump
+>     ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
 >
-> Host my-jump
+> Host cyclab-server
 >     HostName <jump_host_ip>
 >     User <your_jump_host_user>
 >     Port 22
 > ```
 >
-> - Replace `<container_ip>` with the IP address of your Docker container (see "SSH Connection" section below).
-> - Replace `<jump_host_ip>` and `<your_jump_host_user>` with your jump host's IP and username.
-> - After saving, you can connect to the container from your local machine with:
+> - Replace `<container_ip>` with the IP address of your container.
+> - Replace `<jump_host_ip>` and `<your_jump_host_user>` with your bastion host details.
+> - After saving, you can connect with:
 >
 > ```shell
-> ssh my-docker
+> ssh dev-container
 > ```
 >
-> This will automatically connect through the jump host to your Docker container. Make sure your jump host can reach the container's IP, and that the container's SSH port is open.
-> 
-> **Tip:** If you use a private key for authentication, you can add `IdentityFile ~/.ssh/your_key` under the corresponding `Host` section.
+> Docker still works with a normal direct or `ProxyJump` approach when required, but Podman is the default recommended method in this project.
 
 ---
 
@@ -171,22 +198,20 @@ You can use the following options with `setup.sh`:
 ### Container Management
 
 ```shell
-# List all containers for current user
+# Podman flow (default)
+podman ps --filter "label=user=$container_user_name"
+podman start $container_name
+podman stop $container_name
+podman exec -it $container_name zsh
+podman logs $container_name
+podman rm -f $container_name
+
+# Docker flow (optional, explicit runtime)
 docker ps --filter "label=user=$container_user_name"
-
-# Start a stopped container
 docker start $container_name
-
-# Stop a running container
 docker stop $container_name
-
-# Enter container shell
 docker exec -it $container_name zsh
-
-# View container logs
 docker logs $container_name
-
-# Remove container (when no longer needed)
 docker rm -f $container_name
 ```
 
@@ -196,9 +221,13 @@ docker rm -f $container_name
 # Get container IP address (using setup script)
 ./setup.sh -i
 
-# Manual method to get container IP
-container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
+# Podman SSH example
+container_ip=$(podman inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "Container IP: $container_ip"
+echo "SSH command: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
+
+# Docker SSH example
+container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "SSH command: ssh $container_user_name@$container_ip"
 ```
 

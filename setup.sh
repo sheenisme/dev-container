@@ -73,6 +73,8 @@ resolve_workspace_dir
 # Derived configuration
 container_user_name="sheen"                            # Container user name
 container_passwd="123456"                              # Container user password
+ssh_bind_address="${SSH_BIND_ADDRESS:-127.0.0.1}"      # SSH bind address on host
+ssh_host_port="${SSH_HOST_PORT:-2222}"                 # SSH exposed host port (0 means random)
 
 # Network and proxy configuration (set if needed)
 http_proxy="${HTTP_PROXY:-}"                       # Use env var or empty
@@ -122,6 +124,8 @@ show_usage() {
     echo "  HTTPS_PROXY      HTTPS proxy URL (optional)"
     echo "  CONTAINER_RUNTIME  Container runtime override: docker or podman"
     echo "  WORKSPACE_DIR      Override the host workspace mount directory"
+    echo "  SSH_BIND_ADDRESS   Host bind address for forwarded SSH port (default: 127.0.0.1)"
+    echo "  SSH_HOST_PORT      Host port forwarded to container SSH (default: 2222, use 0 for random)"
     echo ""
     echo "Examples:"
     echo "  $0 -o ubuntu2004 -m minimal -b    # Build Ubuntu 20.04 minimal image"
@@ -157,6 +161,8 @@ show_config() {
     echo "  Host user: $host_user_name (UID: $host_user_id, GID: $host_group_id)"
     echo "  Host home: $host_home_dir"
     echo "  Workspace: $workspace_dir"
+    echo "  SSH bind address: $ssh_bind_address"
+    echo "  SSH host port: $ssh_host_port"
     echo "  Image name: $image_name"
     echo "  Container name: $container_name"
     echo "  Container user: $container_user_name"
@@ -284,6 +290,14 @@ run_container() {
     # Container workspace directory
     container_workspace_dir="$workspace_dir/$container_name"
 
+    # SSH port publish rule
+    if [ "$ssh_host_port" = "0" ]; then
+        # Random host port (Podman-compatible syntax)
+        ssh_publish_rule="${ssh_bind_address}::22"
+    else
+        ssh_publish_rule="${ssh_bind_address}:${ssh_host_port}:22"
+    fi
+
     # Run Docker container with proper arguments
     run_args=(
         -d --privileged
@@ -291,6 +305,7 @@ run_container() {
         --name="$container_name"
         --hostname="$container_name"
         -e "HOST_PERMS=$host_user_id:$host_group_id"
+        -p "$ssh_publish_rule"
         --label "user=$container_user_name"
         --label "host_user=$host_user_name"
         --label "os_version=$os_version"
@@ -333,14 +348,26 @@ query_ip() {
         return 1
     fi
 
-    # Get container IP address
+    # Get container IP address and forwarded SSH port
+    container_ip=""
+    port_mapping=""
+    forwarded_host=""
+    forwarded_port=""
+
     if [ "$container_runtime" = "podman" ]; then
         container_ip=$(podman inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$container_name" 2>/dev/null || true)
-        if [ -z "$container_ip" ]; then
-            container_ip=$(podman port "$container_name" 22/tcp 2>/dev/null | head -n 1 | awk -F: '{print $1}' || true)
+        port_mapping=$(podman port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
+        if [ -n "$port_mapping" ]; then
+            forwarded_host=$(echo "$port_mapping" | awk -F: '{print $1}')
+            forwarded_port=$(echo "$port_mapping" | awk -F: '{print $NF}')
         fi
     else
         container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name" 2>/dev/null || true)
+        port_mapping=$(docker port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
+        if [ -n "$port_mapping" ]; then
+            forwarded_host=$(echo "$port_mapping" | awk -F: '{print $1}')
+            forwarded_port=$(echo "$port_mapping" | awk -F: '{print $NF}')
+        fi
     fi
 
     if [ -n "$container_ip" ]; then
@@ -354,7 +381,19 @@ query_ip() {
         # Log container info for future reference
         echo "$(date): $container_name info: $container_user_name@$container_ip"
     else
-        warn "Could not retrieve container IP address; podman/rootless networking does not expose direct IP in this environment"
+        warn "Could not retrieve container IP address; fallback to SSH via forwarded host port"
+    fi
+
+    if [ -n "$forwarded_port" ]; then
+        # Normalize wildcard host addresses to loopback for local SSH command
+        if [ "$forwarded_host" = "0.0.0.0" ] || [ "$forwarded_host" = "::" ] || [ -z "$forwarded_host" ]; then
+            ssh_target_host="127.0.0.1"
+        else
+            ssh_target_host="$forwarded_host"
+        fi
+
+        log "SSH port forwarding: ${forwarded_host:-0.0.0.0}:$forwarded_port -> container:22"
+        log "SSH command (port-forward): ssh -p $forwarded_port $container_user_name@$ssh_target_host"
     fi
 }
 

@@ -137,6 +137,8 @@ CONTAINER_RUNTIME=docker ./setup.sh
 - 可通过设置 `HTTP_PROXY` 和 `HTTPS_PROXY` 环境变量为构建和运行配置代理。
 - 可通过 `CONTAINER_RUNTIME` 设为 `docker` 或 `podman` 覆盖自动检测。
 - 可通过 `WORKSPACE_DIR` 覆盖默认宿主机工作区挂载目录。
+- 可通过 `SSH_BIND_ADDRESS` 设置 SSH 端口转发的宿主机绑定地址（默认：`127.0.0.1`）。
+- 可通过 `SSH_HOST_PORT` 设置 SSH 转发端口（默认：`2222`，设为 `0` 表示自动分配空闲端口）。
 
 ## ⚠️ 注意
 
@@ -147,18 +149,14 @@ CONTAINER_RUNTIME=docker ./setup.sh
 >
 > 对于 Podman，推荐使用以下代理方式通过跳板机访问容器，配置如下：
 >
-> ```ssh-config
-> ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
-> ```
->
 > 示例 SSH 配置：
 >
 > ```ssh-config
 > Host dev-container
 >     HostName <container_ip>
 >     User sheen
->     Port 22
->     ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
+>     Port 2222
+>     ProxyCommand cyclab-server
 >
 > Host cyclab-server
 >     HostName <jump_host_ip>
@@ -218,18 +216,24 @@ docker rm -f $container_name
 ### SSH 连接
 
 ```shell
-# 使用脚本获取容器 IP 地址
+# 查询连接信息（优先显示 IP，同时输出 SSH 端口转发信息）
 ./setup.sh -i
 
-# Podman SSH 示例
+# Podman 直连 IP 示例（当 IP 可用时）
 container_ip=$(podman inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "容器 IP: $container_ip"
 echo "SSH 连接命令: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
+
+# Podman 端口转发示例（IP 不可用时推荐）
+forwarded_port=$(podman port $container_name 22/tcp | head -n1 | awk -F: '{print $NF}')
+echo "SSH 连接命令: ssh -p $forwarded_port $container_user_name@127.0.0.1"
 
 # Docker SSH 示例
 container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "SSH 连接命令: ssh $container_user_name@$container_ip"
 ```
+
+在很多 rootless Podman 环境中，容器直连 IP 可能不可见，这时请使用端口转发方式访问 SSH。
 
 ### 文件传输
 

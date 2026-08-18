@@ -137,6 +137,8 @@ You can use the following options with `setup.sh`:
 - `HTTP_PROXY` and `HTTPS_PROXY` can be set to configure proxy for build and runtime.
 - `CONTAINER_RUNTIME` can be set to `docker` or `podman` to override auto-detection.
 - `WORKSPACE_DIR` can be set to override the default host workspace mount location.
+- `SSH_BIND_ADDRESS` sets the host bind address for forwarded SSH port (default: `127.0.0.1`).
+- `SSH_HOST_PORT` sets the host forwarded SSH port (default: `2222`, set `0` for random free port).
 
 ## ⚠️ Note
 
@@ -147,18 +149,14 @@ You can use the following options with `setup.sh`:
 >
 > For Podman, the recommended SSH pattern is to proxy through the bastion host using the Podman rootless-netns tunnel. The required SSH proxy command is:
 >
-> ```ssh-config
-> ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
-> ```
->
 > Example SSH config:
 >
 > ```ssh-config
 > Host dev-container
 >     HostName <container_ip>
 >     User sheen
->     Port 22
->     ProxyCommand ssh cyclab-server "podman unshare --rootless-netns nc %h %p"
+>     Port 2222
+>     ProxyCommand cyclab-server
 >
 > Host cyclab-server
 >     HostName <jump_host_ip>
@@ -218,18 +216,24 @@ docker rm -f $container_name
 ### SSH Connection
 
 ```shell
-# Get container IP address (using setup script)
+# Query connectivity info (IP if available + forwarded SSH port)
 ./setup.sh -i
 
-# Podman SSH example
+# Podman direct-IP SSH example (when IP is available)
 container_ip=$(podman inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "Container IP: $container_ip"
 echo "SSH command: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
+
+# Podman port-forward SSH example (recommended fallback when IP is not available)
+forwarded_port=$(podman port $container_name 22/tcp | head -n1 | awk -F: '{print $NF}')
+echo "SSH command: ssh -p $forwarded_port $container_user_name@127.0.0.1"
 
 # Docker SSH example
 container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
 echo "SSH command: ssh $container_user_name@$container_ip"
 ```
+
+In many rootless Podman environments, direct container IP may be unavailable. In that case, use forwarded SSH port access.
 
 ### File Transfer
 

@@ -16,6 +16,7 @@ env:
   CI: true
   CONTAINER_RUNTIME: podman
   WORKSPACE_DIR: ${{ github.workspace }}/workspace
+  SSH_HOST_PORT: "0"
 
 jobs:
   build-and-test:
@@ -151,11 +152,44 @@ jobs:
         # Use setup.sh to query IP
         CONTAINER_RUNTIME=podman WORKSPACE_DIR="${GITHUB_WORKSPACE}/workspace" ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -i
 
-        # Also capture IP for later steps if Podman exposes one
+        # Capture both direct IP and forwarded port for later steps
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
         CONTAINER_IP=$(podman inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)
+        PORT_MAPPING=$(podman port "$CONTAINER_NAME" 22/tcp 2>/dev/null | head -n 1 || true)
+        FORWARDED_HOST=""
+        FORWARDED_PORT=""
+        if [ -n "$PORT_MAPPING" ]; then
+          FORWARDED_HOST=$(echo "$PORT_MAPPING" | awk -F: '{print $1}')
+          FORWARDED_PORT=$(echo "$PORT_MAPPING" | awk -F: '{print $NF}')
+        fi
+
         echo "container_ip=$CONTAINER_IP" >> $GITHUB_OUTPUT
+        echo "forwarded_host=$FORWARDED_HOST" >> $GITHUB_OUTPUT
+        echo "forwarded_port=$FORWARDED_PORT" >> $GITHUB_OUTPUT
         echo "Container IP: ${CONTAINER_IP:-not available}"
+        echo "Forwarded SSH endpoint: ${FORWARDED_HOST:-not available}:${FORWARDED_PORT:-not available}"
+
+    - name: Test SSH reachability via forwarded port
+      if: steps.build_and_run.outputs.container_name != ''
+      run: |
+        FORWARDED_HOST="${{ steps.container_ip.outputs.forwarded_host }}"
+        FORWARDED_PORT="${{ steps.container_ip.outputs.forwarded_port }}"
+
+        if [ -z "$FORWARDED_PORT" ]; then
+          echo "::error::No forwarded SSH port found for container"
+          exit 1
+        fi
+
+        # Normalize wildcard bind addresses for local reachability checks
+        if [ -z "$FORWARDED_HOST" ] || [ "$FORWARDED_HOST" = "0.0.0.0" ] || [ "$FORWARDED_HOST" = "::" ]; then
+          TEST_HOST="127.0.0.1"
+        else
+          TEST_HOST="$FORWARDED_HOST"
+        fi
+
+        echo "Testing forwarded SSH endpoint: ${TEST_HOST}:${FORWARDED_PORT}"
+        timeout 10 bash -c "cat < /dev/null > /dev/tcp/${TEST_HOST}/${FORWARDED_PORT}"
+        echo "Forwarded SSH port is reachable"
         
     - name: Verify container is running
       if: steps.build_and_run.outputs.container_name != ''

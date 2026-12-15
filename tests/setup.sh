@@ -68,9 +68,16 @@ project=$PWD
 (cd "$tmp" && "$project/setup.sh" -p docker -c) > "$TRACE"
 has "Storage: project"
 has "Runtime data: $project/.runtime/docker-"
+has "Docker storage driver preference: auto"
 has "Workspace root: $project/workspace"
 has "Container home: $project/workspace/homes/dev_ubuntu2204_full_sheen -> /home/sheen"
 has "Workspace: $project/workspace/dev_ubuntu2204_full_sheen -> /home/sheen/workspace"
+(cd "$tmp" && "$project/setup.sh" -p docker --storage-dir "custom storage" -c) > "$TRACE"
+has "Runtime data: $tmp/custom storage/docker-"
+has "Runtime temp: $tmp/custom storage/docker-"
+has "Workspace root: $project/workspace"
+absent "$project/.runtime/"
+[[ ! -e "$tmp/custom storage" ]]
 reject -P 65536
 reject --ssh-host-port -1
 reject -a 256.0.0.1

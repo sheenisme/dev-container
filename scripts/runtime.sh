@@ -101,7 +101,14 @@ start_project_docker() (
     )
     while :; do
         if [[ $driver == fuse-overlayfs ]] && ! fuse_available; then
-            die "Project Docker needs fuse-overlayfs and access to /dev/fuse. Install fuse-overlayfs or use --storage-dir on a compatible local disk. For an empty store, --storage-driver vfs is slower and uses much more space."
+            if [[ $storage_driver != auto || -n $existing ]]; then
+                die "Project Docker requires fuse-overlayfs and access to /dev/fuse for this driver. Check the host or use a fresh --storage-dir on a local disk."
+            fi
+            warn "fuse-overlayfs or /dev/fuse is unavailable. Falling back to vfs in $data_root."
+            driver=vfs
+        fi
+        if [[ $driver == vfs ]]; then
+            warn "Docker vfs copies each layer. Builds can be slow and require much more space on $data_root."
         fi
         log "Starting project Docker ($driver) under $runtime_dir" >&2
         # Only inspect this attempt. A prior overlay error must not mask a new failure.
@@ -119,12 +126,12 @@ start_project_docker() (
         fi
         wait "$pid" || true
         failure=$(tail -c "+$((offset + 1))" "$log_file" | tail -n 12)
-        if [[ $storage_driver == auto && $driver == overlay2 && -z $existing &&
-              $failure == *"error initializing graphdriver: driver not supported: overlay2"* ]]; then
+        if [[ $storage_driver == auto && $driver != vfs && -z $existing &&
+              $failure == *"error initializing graphdriver: driver not supported: $driver"* ]]; then
             existing=$(existing_docker_driver) || exit 1
             if [[ -z $existing ]]; then
-                warn "overlay2 is unsupported on $data_root ($(stat -f -c %T "$runtime_dir")). Trying fuse-overlayfs."
-                driver=fuse-overlayfs
+                warn "$driver is unsupported on $data_root ($(stat -f -c %T "$runtime_dir"))."
+                if [[ $driver == overlay2 ]]; then driver=fuse-overlayfs; else driver=vfs; fi
                 continue
             fi
         fi

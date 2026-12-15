@@ -6,8 +6,9 @@ source scripts/runtime.sh
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export PATH="$tmp:$PATH" TRACE="$tmp/attempts" READY="$tmp/ready"
-runtime_dir=$tmp/project
+runtime_dir="$tmp/project directory/.runtime/docker-test"
 data_root=$runtime_dir/data
+export EXPECTED_ROOT="$data_root"
 run_dir=$tmp/run
 docker_socket=$run_dir/docker.sock
 engine=(docker --host "unix://$docker_socket")
@@ -36,12 +37,20 @@ for arg in "$@"; do
         --storage-driver=*) driver=${arg#*=} ;;
     esac
 done
-[[ $root == "$TMPDIR/project/data" ]]
+[[ $root == "$EXPECTED_ROOT" ]]
 echo "$driver" >> "$TRACE"
 if [[ $driver == overlay2 && ${NATIVE_OK:-} != 1 ]]; then
     if [[ ${OTHER_FAILURE:-} == 1 ]]; then echo 'failed to start daemon: no space left on device'; exit 1; fi
     echo 'level=error msg="failed to mount overlay: invalid argument" storage-driver=overlay2'
     echo 'failed to start daemon: error initializing graphdriver: driver not supported: overlay2'
+    exit 1
+fi
+if [[ $driver == fuse-overlayfs && ${FUSE_REJECTED:-} == 1 ]]; then
+    echo 'failed to start daemon: error initializing graphdriver: driver not supported: fuse-overlayfs'
+    exit 1
+fi
+if [[ $driver == vfs && ${VFS_REJECTED:-} == 1 ]]; then
+    echo 'failed to start daemon: error initializing graphdriver: driver not supported: vfs'
     exit 1
 fi
 echo "$driver" > "$READY"
@@ -63,9 +72,18 @@ grep -q 'running with fuse-overlayfs' "$tmp/out"
 if OTHER_FAILURE=1 attempt; then exit 1; fi
 [[ $(cat "$TRACE") == overlay2 ]]
 grep -q 'no space left on device' "$tmp/out"
-if NO_FUSE=1 attempt; then exit 1; fi
+NO_FUSE=1 attempt
 grep -q '/dev/fuse' "$tmp/out"
-[[ $(cat "$TRACE") == overlay2 ]]
+grep -q 'copies each layer' "$tmp/out"
+[[ $(cat "$TRACE") == $'overlay2\nvfs' ]]
+network_fs=true NO_FUSE=1 attempt
+[[ $(cat "$TRACE") == vfs ]]
+FUSE_REJECTED=1 attempt
+[[ $(cat "$TRACE") == $'overlay2\nfuse-overlayfs\nvfs' ]]
+if NO_FUSE=1 VFS_REJECTED=1 attempt; then exit 1; fi
+[[ $(cat "$TRACE") == $'overlay2\nvfs' ]]
+if NO_FUSE=1 storage_driver=fuse-overlayfs attempt; then exit 1; fi
+[[ ! -s $TRACE ]]
 if storage_driver=overlay2 attempt; then exit 1; fi
 [[ $(cat "$TRACE") == overlay2 ]]
 NATIVE_OK=1 attempt
@@ -79,9 +97,14 @@ NO_FUSE=1 storage_driver=vfs attempt
 mkdir -p "$data_root/image/fuse-overlayfs"
 attempt
 [[ $(cat "$TRACE") == fuse-overlayfs ]]
+if NO_FUSE=1 attempt; then exit 1; fi
+[[ ! -s $TRACE ]]
 if storage_driver=vfs attempt; then exit 1; fi
 [[ ! -s $TRACE ]]
-mv "$data_root/image/fuse-overlayfs" "$data_root/image/overlay2"
+mv "$data_root/image/fuse-overlayfs" "$data_root/image/vfs"
+NATIVE_OK=1 attempt
+[[ $(cat "$TRACE") == vfs ]]
+mv "$data_root/image/vfs" "$data_root/image/overlay2"
 if attempt; then exit 1; fi
 [[ $(cat "$TRACE") == overlay2 ]]
 mkdir "$data_root/image/vfs"

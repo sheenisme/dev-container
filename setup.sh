@@ -64,6 +64,7 @@ Options:
       --storage-dir DIR    Private project storage base (default: $project_dir/.runtime)
       --storage-driver NAME
                            Project Docker only: auto (default), overlay2, fuse-overlayfs or vfs
+                           Auto keeps the storage path and can fall back to disk-intensive vfs
   -a, --ssh-bind-address IP
                            SSH bind IP (default 127.0.0.1)
   -P, --ssh-host-port PORT SSH host port (default 2222, 0 for random)
@@ -92,7 +93,7 @@ Actions (choose one):
 Project Docker runs a separate Linux dockerd as root, without modifying host
 bridges or firewall rules. It uses host networking with a dedicated SSH port.
 HTTP_PROXY and HTTPS_PROXY apply to build steps and new project Docker daemons.
-Example: $0 -p docker -o ubuntu2404 -m full -w /data/workspace -P 0
+Example: $0 -p docker -o ubuntu2404 -m full -P 0
 EOF
 }
 

@@ -31,9 +31,13 @@ fi
 key=/var/lib/dev-container/ssh/ssh_host_ed25519_key
 mkdir -p /run/sshd /var/lib/dev-container/ssh
 if [[ ! -s $key ]]; then ssh-keygen -q -t ed25519 -N '' -f "$key"; fi
-listen=()
+# There is no systemd-user-sessions service to finish boot in this container.
+# Leave any administrator-provided /etc/nologin policy in place.
+rm -f /run/nologin
+# Bash 4.2 (CentOS 7) treats empty arrays as unset under nounset.
+set --
 if [[ -n ${DEV_SSH_LISTEN:-} ]]; then
-    listen=(-o "ListenAddress=$DEV_SSH_LISTEN")
+    set -- -o "ListenAddress=$DEV_SSH_LISTEN"
 fi
-exec /usr/sbin/sshd -D -e -h "$key" "${listen[@]}" -o "AllowUsers=$user" -o PermitRootLogin=no \
+exec /usr/sbin/sshd -D -e -h "$key" "$@" -o "AllowUsers=$user" -o PermitRootLogin=no \
     -o 'AuthorizedKeysFile=.ssh/authorized_keys /run/dev-container.pub'

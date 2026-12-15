@@ -31,13 +31,48 @@ check_space() {
     fi
 }
 
-case "$1" in
+install_llvm() {
+    local version=$LLVM_VERSION source tool
+    local global=https://apt.llvm.org cn=https://mirrors.tuna.tsinghua.edu.cn/llvm-apt
+    local -a sources
+    if [[ $DISTRO_VERSION == 24.04 ]]; then version=20; fi
+    case "$SOURCE_REGION" in
+        cn) sources=("$cn" "$global") ;;
+        global) sources=("$global") ;;
+        auto) sources=("$global" "$cn") ;;
+        *) echo "Invalid source region: $SOURCE_REGION" >&2; exit 1 ;;
+    esac
+    echo "Installing LLVM $version for Ubuntu $DISTRO_VERSION ($distro_codename)"
+    curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.key
+    gpg --dearmor -o /usr/share/keyrings/llvm.gpg /tmp/llvm.key
+    rm /tmp/llvm.key
+    for source in "${sources[@]}"; do
+        echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] $source/$distro_codename/ llvm-toolchain-$distro_codename-$version main" > /etc/apt/sources.list.d/llvm.list
+        if apt-get -o APT::Update::Error-Mode=any update && apt-get install -y \
+            "clang-$version" "lld-$version" "lldb-$version" "llvm-$version" "clangd-$version" "libclang-$version-dev"; then
+            for tool in clang clang++ llvm-config lld lldb clangd; do
+                if [[ -x /usr/bin/$tool-$version ]]; then
+                    update-alternatives --install "/usr/bin/$tool" "$tool" "/usr/bin/$tool-$version" 100
+                fi
+            done
+            return 0
+        fi
+    done
+    echo "Failed to install LLVM $version" >&2
+    return 1
+}
+
+case "${1:-}" in
     essential) check_space; packages=("${essential[@]}") ;;
     shell) packages=("${shell[@]}") ;;
     tools) packages=("${tools[@]}") ;;
     development) packages=("${development[@]}") ;;
     python) packages=("${python[@]}") ;;
-    *) echo "Unknown package group: $1" >&2; exit 1 ;;
+    llvm)
+        if [[ $BUILD_MODE == full ]]; then install_llvm; fi
+        exit 0 ;;
+    clean) apt-get clean; rm -rf /var/lib/apt/lists/*; exit 0 ;;
+    *) echo "Unknown package group: ${1:-}" >&2; exit 1 ;;
 esac
 if (( ${#packages[@]} == 0 )); then exit 0; fi
 

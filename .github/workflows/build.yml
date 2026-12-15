@@ -83,7 +83,7 @@ jobs:
       run: |
         test -x setup.sh
         test -f scripts/set_proxy.sh
-        for script in scripts/container/{configure-sources,ubuntu-packages,entrypoint}.sh; do
+        for script in scripts/container/{configure-sources,ubuntu-packages,centos-packages,entrypoint}.sh; do
           test -x "$script"
           bash -n "$script"
         done
@@ -113,6 +113,7 @@ jobs:
       run: |
         bash tests/setup.sh
         bash tests/ubuntu-packages.sh
+        bash tests/centos-packages.sh
 
     - name: Show configuration
       run: ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c
@@ -228,14 +229,19 @@ jobs:
         ./setup.sh -p podman --engine logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         
         ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" sh -ec '
-          if [ -f /etc/debian_version ]; then command -v apt-extracttemplates; fi
+          if [ -f /etc/debian_version ]; then
+            command -v apt-extracttemplates
+            test -x /usr/local/bin/ubuntu-packages
+          else
+            test -x /usr/local/bin/centos-packages
+            command -v cmake3 || command -v cmake
+          fi
           test "$(id -u):$(id -g)" = 1000:1000
           test "$(locale charmap)" = UTF-8
           test "$TZ" = America/Los_Angeles
           test "$(cat /etc/timezone)" = "$TZ"
           test "$(readlink -f /etc/localtime)" = "/usr/share/zoneinfo/$TZ"
           test -x /usr/local/bin/configure-sources
-          test -x /usr/local/bin/ubuntu-packages
           test -x /usr/local/bin/dev-container-entrypoint
           test -x /home/sheen/scripts/set_proxy.sh
           test "$(stat -c %a /home/sheen/.ssh)" = 700

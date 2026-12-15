@@ -347,7 +347,7 @@ Includes:
 ## 🎨 Customization
 
 - You can customize the `Dockerfile` to add additional packages or configurations based on your development needs.
-- Docker and Podman share the `Dockerfile` and `scripts/container/`. During builds, `configure-sources.sh` selects repositories and `ubuntu-packages.sh` installs Ubuntu packages. On startup, `entrypoint.sh` maps user IDs and starts SSH.
+- Docker and Podman share the `Dockerfile` and `scripts/container/`. After `configure-sources.sh` sets up repositories, the build selects `ubuntu-packages.sh` or `centos-packages.sh` to install tools and clean the package cache. Full builds also install Zsh and LLVM. On startup, `entrypoint.sh` maps user IDs and starts SSH.
 - On the host, `setup.sh` loads `scripts/runtime.sh` to start a dedicated Docker daemon or select storage for local Podman. The user proxy helper lives at `scripts/set_proxy.sh`.
 
 ---
@@ -362,7 +362,11 @@ Includes:
 
 ## 📝 Changelog
 
-- **2026-01-29**: (V0.2.0) Added multi-OS support and build modes
+- **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) Persistent homes, project-local runtime storage and portable images
+  - Select Docker or Podman and configure the workspace and SSH from the command line.
+  - Use separate Ubuntu and CentOS package installers with regional mirrors.
+  - See the [upgrade notes](docs/releases/V2.1.0.md) before replacing an older container.
+- **2026-01-29**: (V2.0.0) Added multi-OS support and build modes
   - Support for Ubuntu 20.04, 22.04, 24.04
   - Support for CentOS 7, Stream 8
   - Two build modes: minimal and full

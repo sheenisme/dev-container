@@ -37,6 +37,7 @@ dev-container/
 │   ├── set_proxy.sh             # User proxy helper
 │   └── container/               # Shared by Docker and Podman
 │       ├── configure-sources.sh
+│       ├── centos-packages.sh
 │       ├── ubuntu-packages.sh
 │       └── entrypoint.sh
 └── docs/                        # Additional documentation

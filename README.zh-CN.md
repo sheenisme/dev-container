@@ -347,7 +347,7 @@ install_zsh_plugins
 ## 🎨 个性化定制
 
 - 你可以根据开发需求自定义 `Dockerfile`，添加额外软件包或配置。
-- Docker 和 Podman 共用 `Dockerfile` 和 `scripts/container/`。构建时由 `configure-sources.sh` 配置软件源，Ubuntu 镜像再用 `ubuntu-packages.sh` 安装软件包。容器启动时由 `entrypoint.sh` 处理用户映射并启动 SSH。
+- Docker 和 Podman 共用 `Dockerfile` 和 `scripts/container/`。构建时由 `configure-sources.sh` 配置软件源，再按发行版选择 `ubuntu-packages.sh` 或 `centos-packages.sh` 安装工具并清理软件包缓存。Full 模式额外安装 Zsh 和 LLVM。容器启动时由 `entrypoint.sh` 处理用户映射并启动 SSH。
 - `setup.sh` 在宿主机上加载 `scripts/runtime.sh`，负责启动独立 Docker 服务或为本地 Podman 指定存储目录。用户代理工具保留在 `scripts/set_proxy.sh`。
 
 ---
@@ -362,7 +362,11 @@ install_zsh_plugins
 
 ## 📝 更新日志
 
-- **2026-01-29**：(V0.2.0) 增加多操作系统支持和构建模式
+- **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) 持久化主目录、项目独立存储和镜像迁移
+  - 通过命令行选择 Docker 或 Podman，配置工作区和 SSH。
+  - Ubuntu 和 CentOS 使用各自的安装脚本，支持区域软件源。
+  - 替换旧容器前请阅读[升级说明](docs/releases/V2.1.0.md)。
+- **2026-01-29**：(V2.0.0) 增加多操作系统支持和构建模式
   - 支持 Ubuntu 20.04、22.04、24.04
   - 支持 CentOS 7、Stream 8
   - 两种构建模式：精简模式和完整模式

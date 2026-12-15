@@ -49,4 +49,8 @@ if FAIL=install run_group essential; then exit 1; fi
 if grep -q refresh "$TRACE"; then exit 1; fi
 BUILD_MODE=minimal run_group shell
 [[ ! -s $TRACE ]]
+BUILD_MODE=minimal run_group llvm
+[[ ! -s $TRACE ]]
+if run_group unknown; then exit 1; fi
+[[ ! -s $TRACE ]]
 echo 'Ubuntu package tests passed'

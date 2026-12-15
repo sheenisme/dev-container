@@ -29,84 +29,13 @@ RUN case "$SOURCE_REGION" in \
         *) echo 'Invalid SOURCE_REGION' >&2; exit 1 ;; \
     esac
 
-COPY scripts/container/ubuntu-packages.sh /usr/local/bin/ubuntu-packages
-
-# Install essential tools
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    ubuntu-packages essential && rm -f /etc/ssh/ssh_host_*; \
-elif [ "${DISTRO_NAME}" = "centos" ]; then \
-    yum install -y \
-        epel-release && \
-    yum install -y \
-        openssh-server sudo curl wget vim tzdata && rm -f /etc/ssh/ssh_host_* && \
-    if [ "$DISTRO_VERSION" = 8 ]; then yum install -y glibc-langpack-en glibc-langpack-zh; \
-    else yum install -y glibc-common; fi; \
-fi
-
-# Install zsh only in full mode
-RUN if [ "${BUILD_MODE}" = "full" ]; then \
-    if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-        ubuntu-packages shell; \
-    elif [ "${DISTRO_NAME}" = "centos" ]; then \
-        yum install -y zsh; \
-    fi; \
-fi
-
-# Install additional tools
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    ubuntu-packages tools; \
-elif [ "${DISTRO_NAME}" = "centos" ]; then \
-    yum install -y \
-        net-tools telnet iputils \
-        unzip p7zip \
-        jq \
-        tmux \
-        git; \
-fi
-
-# Install development tools
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    ubuntu-packages development; \
-elif [ "${DISTRO_NAME}" = "centos" ]; then \
-    yum groupinstall -y "Development Tools" && \
-    yum install -y \
-        gcc gcc-c++ \
-        cmake3 \
-        make \
-        automake \
-        autoconf \
-        libtool \
-        pkgconfig \
-        gmp-devel \
-        mpfr-devel; \
-    if yum list available ninja-build >/dev/null 2>&1; then \
-        yum install -y ninja-build; \
-    fi; \
-    if yum list available libyaml-devel >/dev/null 2>&1; then \
-        yum install -y libyaml-devel; \
-    fi; \
-fi
-
-# Install build essentials and Python
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    ubuntu-packages python; \
-elif [ "${DISTRO_NAME}" = "centos" ]; then \
-    yum install -y \
-        python3 python3-pip python3-devel \
-        ncurses-devel libxml2-devel \
-        libffi-devel openssl-devel libjpeg-devel \
-        boost-devel htop rsync; \
-    if yum list available openblas-devel >/dev/null 2>&1; then \
-        yum install -y openblas-devel; \
-    fi; \
-fi
-
-# Clean up package cache
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    apt clean && rm -rf /var/lib/apt/lists/*; \
-elif [ "${DISTRO_NAME}" = "centos" ]; then \
-    yum clean all; \
-fi
+# Only changes to the selected distribution invalidate these package layers.
+COPY scripts/container/${DISTRO_NAME}-packages.sh /usr/local/bin/${DISTRO_NAME}-packages
+RUN "${DISTRO_NAME}-packages" essential && rm -f /etc/ssh/ssh_host_*
+RUN "${DISTRO_NAME}-packages" shell
+RUN "${DISTRO_NAME}-packages" tools
+RUN "${DISTRO_NAME}-packages" development
+RUN "${DISTRO_NAME}-packages" python
 
 # US conventions with UTF-8 in both non-interactive and SSH sessions.
 RUN if [ "$DISTRO_NAME" = ubuntu ]; then \
@@ -128,47 +57,9 @@ RUN set -e; \
     if [ "$DISTRO_NAME" = ubuntu ]; then usermod -aG sudo "$USER_NAME"; \
     else usermod -aG wheel "$USER_NAME"; fi
 
-# Install LLVM toolchain (only in full mode)
+# Minimal images skip LLVM. Clean up after the last package transaction.
 ENV LLVM_VERSION=18
-RUN if [ "${BUILD_MODE}" = "full" ]; then \
-    if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-        if [ "${DISTRO_VERSION}" = "24.04" ]; then \
-            SELECTED_LLVM_VERSION=20; \
-        else \
-            SELECTED_LLVM_VERSION=${LLVM_VERSION}; \
-        fi; \
-        echo "Installing LLVM ${SELECTED_LLVM_VERSION} for ubuntu ${DISTRO_VERSION} (${distro_codename})"; \
-        curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.key && \
-        gpg --dearmor -o /usr/share/keyrings/llvm.gpg /tmp/llvm.key && \
-        rm /tmp/llvm.key || exit 1; \
-        global=https://apt.llvm.org; cn=https://mirrors.tuna.tsinghua.edu.cn/llvm-apt; \
-        case "$SOURCE_REGION" in cn) sources="$cn $global";; global) sources="$global";; *) sources="$global $cn";; esac; \
-        installed=false; \
-        for source in $sources; do \
-            echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] $source/${distro_codename}/ llvm-toolchain-${distro_codename}-${SELECTED_LLVM_VERSION} main" > /etc/apt/sources.list.d/llvm.list; \
-            if apt-get -o APT::Update::Error-Mode=any update && apt-get install -y \
-                clang-${SELECTED_LLVM_VERSION} lld-${SELECTED_LLVM_VERSION} \
-                lldb-${SELECTED_LLVM_VERSION} llvm-${SELECTED_LLVM_VERSION} \
-                clangd-${SELECTED_LLVM_VERSION} libclang-${SELECTED_LLVM_VERSION}-dev; then \
-                installed=true; break; \
-            fi; \
-        done; \
-        "$installed" || exit 1; \
-        rm -rf /var/lib/apt/lists/*; \
-        if [ -x "/usr/bin/clang-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${SELECTED_LLVM_VERSION} 100; fi && \
-        if [ -x "/usr/bin/clang++-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-${SELECTED_LLVM_VERSION} 100; fi && \
-        if [ -x "/usr/bin/llvm-config-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/llvm-config llvm-config /usr/bin/llvm-config-${SELECTED_LLVM_VERSION} 100; fi && \
-        if [ -x "/usr/bin/lld-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/lld lld /usr/bin/lld-${SELECTED_LLVM_VERSION} 100; fi && \
-        if [ -x "/usr/bin/lldb-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/lldb lldb /usr/bin/lldb-${SELECTED_LLVM_VERSION} 100; fi && \
-        if [ -x "/usr/bin/clangd-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clangd clangd /usr/bin/clangd-${SELECTED_LLVM_VERSION} 100; fi; \
-    elif [ "${DISTRO_NAME}" = "centos" ]; then \
-        yum install -y \
-            clang \
-            llvm \
-            llvm-devel \
-            clang-devel; \
-    fi; \
-fi
+RUN "${DISTRO_NAME}-packages" llvm && "${DISTRO_NAME}-packages" clean
 
 # Configure user environment
 USER ${USER_NAME}

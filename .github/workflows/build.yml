@@ -14,9 +14,6 @@ on:
 env:
   # CI environment variable to control script behavior
   CI: true
-  CONTAINER_RUNTIME: podman
-  WORKSPACE_DIR: ${{ github.workspace }}/workspace
-  SSH_HOST_PORT: "0"
 
 jobs:
   build-and-test:
@@ -116,8 +113,11 @@ jobs:
     - name: Make setup.sh executable
       run: chmod +x ./setup.sh
       
+    - name: Test setup options and migration commands
+      run: bash tests/setup.sh
+
     - name: Show configuration
-      run: ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c
+      run: ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c
       
     - name: Build Podman image and run container using setup.sh
       id: build_and_run
@@ -125,11 +125,12 @@ jobs:
         # Create logs directory
         mkdir -p logs
 
-        # Use the setup script to build and run the container
-        CONTAINER_RUNTIME=podman WORKSPACE_DIR="${GITHUB_WORKSPACE}/workspace" ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b || {
+        # Use a disposable SSH key outside the build context.
+        ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/dev-container-key"
+        ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 \
+          --ssh-key "$RUNNER_TEMP/dev-container-key.pub" -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b || {
           echo "Error: setup.sh failed with exit code $?"
           echo "SETUP SCRIPT ERROR" > logs/container_logs.txt
-          echo "Command 'CONTAINER_RUNTIME=podman WORKSPACE_DIR=\"${GITHUB_WORKSPACE}/workspace\" ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b' failed with exit code $?" >> logs/container_logs.txt
           podman ps -a >> logs/container_logs.txt
           podman images >> logs/container_logs.txt
           echo "FAILED=true" >> $GITHUB_ENV
@@ -160,7 +161,7 @@ jobs:
       id: container_ip
       run: |
         # Use setup.sh to query IP
-        CONTAINER_RUNTIME=podman WORKSPACE_DIR="${GITHUB_WORKSPACE}/workspace" ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -i
+        ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -i
 
         # Capture both direct IP and forwarded port for later steps
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
@@ -198,8 +199,10 @@ jobs:
         fi
 
         echo "Testing forwarded SSH endpoint: ${TEST_HOST}:${FORWARDED_PORT}"
-        timeout 10 bash -c "cat < /dev/null > /dev/tcp/${TEST_HOST}/${FORWARDED_PORT}"
-        echo "Forwarded SSH port is reachable"
+        timeout 60 bash -c "until echo > /dev/tcp/${TEST_HOST}/${FORWARDED_PORT}; do sleep 1; done"
+        ssh -i "$RUNNER_TEMP/dev-container-key" -o BatchMode=yes -o IdentitiesOnly=yes \
+          -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUNNER_TEMP/dev-known-hosts" \
+          -p "$FORWARDED_PORT" "sheen@$TEST_HOST" 'test "$(id -un)" = sheen'
         
     - name: Verify container is running
       if: steps.build_and_run.outputs.container_name != ''
@@ -252,6 +255,20 @@ jobs:
         podman inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
         podman logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         
+        podman exec -u sheen "$CONTAINER_NAME" sh -ec '
+          test "$(locale charmap)" = UTF-8
+          test "$TZ" = America/Los_Angeles
+          test "$(cat /etc/timezone)" = "$TZ"
+          test "$(readlink -f /etc/localtime)" = "/usr/share/zoneinfo/$TZ"
+          test -f /home/sheen/scripts/set_proxy.sh
+          test "$(stat -c %a /home/sheen/.ssh)" = 700
+          mkdir -p /home/sheen/.vscode-server
+          echo persisted > /home/sheen/.vscode-server/state
+          echo 中文测试 > /home/sheen/workspace/中文.txt
+        '
+        grep -Fx persisted "$GITHUB_WORKSPACE/workspace/homes/$CONTAINER_NAME/.vscode-server/state"
+        grep -Fx 中文测试 "$GITHUB_WORKSPACE/workspace/$CONTAINER_NAME/中文.txt"
+
         # Test shell based on build mode
         if [ "$BUILD_MODE" = "full" ]; then
           echo "Testing ZSH setup (full mode):"
@@ -259,7 +276,7 @@ jobs:
             podman exec "$CONTAINER_NAME" which zsh || echo "ZSH binary not found"
             podman exec -u sheen "$CONTAINER_NAME" bash -c 'echo $SHELL' || echo "Failed to check default shell"
             podman exec -u sheen "$CONTAINER_NAME" zsh -c 'echo "ZSH works"' || echo "ZSH execution failed"
-            podman exec -u sheen "$CONTAINER_NAME" test -f ~/.zshrc && echo "ZSH config exists" || echo "ZSH config not found"
+            podman exec -u sheen "$CONTAINER_NAME" test -f /home/sheen/.zshrc && echo "ZSH config exists" || echo "ZSH config not found"
           } > logs/shell_test.log 2>&1
           cat logs/shell_test.log
           
@@ -465,7 +482,7 @@ jobs:
       if: always() && steps.build_and_run.outputs.container_name != ''
       run: |
         echo "Cleaning up container with setup.sh"
-        ./setup.sh -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -s
+        ./setup.sh -p podman -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -s
         
         # Verify cleanup
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"

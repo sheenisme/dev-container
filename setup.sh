@@ -6,13 +6,14 @@
 
 # Exit on any error
 set -e
+project_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 
 # Operating System Configuration
 declare -A OS_CONFIGS=(
-    ["ubuntu2004"]="ubuntu:20.04 ubuntu 20.04 focal"
-    ["ubuntu2204"]="ubuntu:22.04 ubuntu 22.04 jammy"
-    ["ubuntu2404"]="ubuntu:24.04 ubuntu 24.04 noble"
-    ["centos7"]="centos:7 centos 7 centos7"
+    ["ubuntu2004"]="docker.io/library/ubuntu:20.04 ubuntu 20.04 focal"
+    ["ubuntu2204"]="docker.io/library/ubuntu:22.04 ubuntu 22.04 jammy"
+    ["ubuntu2404"]="docker.io/library/ubuntu:24.04 ubuntu 24.04 noble"
+    ["centos7"]="docker.io/library/centos:7 centos 7 centos7"
     ["centos8"]="quay.io/centos/centos:stream8 centos 8 stream8"
 )
 
@@ -24,113 +25,63 @@ build_mode="full"          # Default build mode: minimal or full
 host_user_name=$(whoami)                          # Auto-detect current user
 host_user_id=$(id -u)                             # Get current user ID
 host_group_id=$(id -g)                            # Get current user group ID
-host_home_dir=$(eval echo ~$host_user_name)       # Get home directory
-
-# Container runtime selection (Podman first by default)
-container_runtime="${CONTAINER_RUNTIME:-}"
-if [ -z "$container_runtime" ]; then
-    if command -v podman >/dev/null 2>&1; then
-        container_runtime="podman"
-    elif command -v docker >/dev/null 2>&1; then
-        container_runtime="docker"
-    else
-        error "Neither Docker nor Podman is installed on this host."
-        exit 1
-    fi
-fi
-
-if [ "$container_runtime" != "docker" ] && [ "$container_runtime" != "podman" ]; then
-    error "Unsupported container runtime: $container_runtime (supported: docker, podman)"
-    exit 1
-fi
-
-# Default workspace directory depends on the container runtime
-resolve_workspace_dir() {
-    if [ -n "${WORKSPACE_DIR:-}" ]; then
-        workspace_dir="$WORKSPACE_DIR"
-        return
-    fi
-
-    if [ "$container_runtime" = "podman" ]; then
-        if [ "${CI:-}" = "true" ] || [ "${GITHUB_ACTIONS:-}" = "true" ]; then
-            if [ -n "${GITHUB_WORKSPACE:-}" ]; then
-                workspace_dir="${GITHUB_WORKSPACE}/workspace"
-            else
-                workspace_dir="${host_home_dir}/workspace"
-            fi
-        elif [ -d "/var/lib/podman" ] && [ -w "/var/lib/podman" ]; then
-            workspace_dir="/var/lib/podman/$host_user_name/mounts/workspace"
-        else
-            workspace_dir="${host_home_dir}/workspace"
-        fi
-    else
-        workspace_dir="$host_home_dir/workspace"
-    fi
-}
-
-resolve_workspace_dir
-
-# Derived configuration
-container_user_name="sheen"                            # Container user name
-container_passwd="123456"                              # Container user password
-ssh_bind_address="${SSH_BIND_ADDRESS:-127.0.0.1}"      # SSH bind address on host
-ssh_host_port="${SSH_HOST_PORT:-2222}"                 # SSH exposed host port (0 means random)
+host_home_dir=$HOME
+container_runtime=""
+workspace_dir="$project_dir/workspace"
+container_user_name=sheen
+ssh_bind_address=127.0.0.1
+ssh_host_port=2222
+region=auto
+base_override=""
+image_override=""
+ssh_key=""
+privileged=false
 
 # Network and proxy configuration (set if needed)
-http_proxy="${HTTP_PROXY:-}"                       # Use env var or empty
-https_proxy="${HTTPS_PROXY:-}"                     # Use env var or empty
+http_proxy="${HTTP_PROXY:-${http_proxy:-}}"                       # Use env var or empty
+https_proxy="${HTTPS_PROXY:-${https_proxy:-}}"                     # Use env var or empty
 
-# Color codes for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+log()   { printf '[INFO] %s\n' "$*"; }
+warn()  { printf '[WARN] %s\n' "$*" >&2; }
+error() { printf '[ERROR] %s\n' "$*" >&2; }
+die()   { error "$@"; exit 1; }
 
-# Function to display colored output
-log() {
-    echo -e "${GREEN}[INFO]${NC} $1"
-}
-
-warn() {
-    echo -e "${YELLOW}[WARN]${NC} $1"
-}
-
-error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
-
-# Function to display usage information
 show_usage() {
-    echo "Usage: $0 [OPTIONS]"
-    echo ""
-    echo "Options:"
-    echo "  -o OS_VERSION    Specify OS version (default: ubuntu2204)"
-    echo "                   Supported: ubuntu2004, ubuntu2204, ubuntu2404, centos7, centos8"
-    echo "  -m MODE          Build mode: minimal or full (default: full)"
-    echo "  -b               Build image, run container, and query IP"
-    echo "  -r               Run container and query IP (skip build)"
-    echo "  -i               Query and print container IP only"
-    echo "  -s               Stop and remove container"
-    echo "  -c               Show current configuration"
-    echo "  -p RUNTIME       Container runtime: docker or podman (default priority: podman)"
-    echo "  -l               List available OS versions"
-    echo "  -h               Display this help message"
-    echo ""
-    echo "No action option will execute all operations (default)"
-    echo ""
-    echo "Environment variables:"
-    echo "  HTTP_PROXY       HTTP proxy URL (optional)"
-    echo "  HTTPS_PROXY      HTTPS proxy URL (optional)"
-    echo "  CONTAINER_RUNTIME  Container runtime override: docker or podman"
-    echo "  WORKSPACE_DIR      Override the host workspace mount directory"
-    echo "  SSH_BIND_ADDRESS   Host bind address for forwarded SSH port (default: 127.0.0.1)"
-    echo "  SSH_HOST_PORT      Host port forwarded to container SSH (default: 2222, use 0 for random)"
-    echo ""
-    echo "Examples:"
-    echo "  $0 -o ubuntu2004 -m minimal -b    # Build Ubuntu 20.04 minimal image"
-    echo "  $0 -o centos8 -m full              # Build CentOS 8 full image"
-    echo "  $0 -l                              # List available OS versions"
+    cat <<EOF
+Usage: $0 [OPTIONS] [ACTION]
+
+Options:
+  -o, --os VERSION         ubuntu2004, ubuntu2204 (default), ubuntu2404, centos7, centos8
+  -m, --mode MODE          minimal or full (default)
+  -p, --container-runtime RUNTIME
+                           docker or podman (prefer podman when installed)
+  -w, --workspace-dir DIR  Host root for homes and code (default: $project_dir/workspace)
+  -a, --ssh-bind-address IP
+                           SSH bind IP (default 127.0.0.1)
+  -P, --ssh-host-port PORT SSH host port (default 2222, 0 for random)
+      --ssh-key FILE       Mount an SSH public key for sheen
+      --region REGION      auto (global then China), global or cn (China first)
+      --base-image REF     Use only this base image, including a private mirror or digest
+      --image REF          Local source image for -r, --push or --save
+      --privileged         Enable privileged container access (trusted images only)
+
+Actions (choose one):
+  -b, --build              Build, run and show SSH information (default)
+  -r, --run                Run a local image without building
+  -i, --ip                 Show container IP and SSH forwarding
+  -s, --stop               Stop and remove the container
+  -c, --config             Show configuration without connecting to the runtime
+      --snapshot REF       Commit container changes to a local image (excludes mounts)
+      --save FILE          Save the image to a new tar archive
+      --load FILE          Load a single-image archive and run it
+      --push REF           Tag and publish the image to a registry
+      --pull REF           Download a trusted image and run it
+  -l, --list               List supported operating systems
+  -h, --help               Show this help
+
+HTTP_PROXY and HTTPS_PROXY apply to build steps. Docker pulls use daemon settings.
+Example: $0 -p docker -o ubuntu2404 -m full -w /data/workspace -P 0
+EOF
 }
 
 # Function to list available OS versions
@@ -145,29 +96,24 @@ list_os_versions() {
 
 # Function to show current configuration
 show_config() {
-    # Parse OS configuration
-    local os_config="${OS_CONFIGS[$os_version]}"
-    read -r base_image distro_name distro_version distro_codename <<< "$os_config"
-    
-    # Generate names based on configuration
-    image_name="dev_${os_version}_${build_mode}_${host_user_name}"
-    container_name="dev_${os_version}_${build_mode}_${container_user_name}"
-    
     log "Current Configuration:"
     echo "  Container runtime: $container_runtime"
     echo "  OS version: $os_version"
     echo "  Base image: $base_image"
+    echo "  Source region: $region"
     echo "  Build mode: $build_mode"
     echo "  Host user: $host_user_name (UID: $host_user_id, GID: $host_group_id)"
     echo "  Host home: $host_home_dir"
-    echo "  Workspace: $workspace_dir"
+    echo "  Workspace root: $workspace_dir"
+    echo "  Container home: $workspace_dir/homes/$container_name -> /home/$container_user_name"
+    echo "  Workspace: $workspace_dir/$container_name -> /home/$container_user_name/workspace"
     echo "  SSH bind address: $ssh_bind_address"
     echo "  SSH host port: $ssh_host_port"
     echo "  Image name: $image_name"
     echo "  Container name: $container_name"
     echo "  Container user: $container_user_name"
-    echo "  HTTP proxy: ${http_proxy:-'not set'}"
-    echo "  HTTPS proxy: ${https_proxy:-'not set'}"
+    if [[ -n $http_proxy ]]; then echo "  HTTP proxy configured"; fi
+    if [[ -n $https_proxy ]]; then echo "  HTTPS proxy configured"; fi
 }
 
 # Function to check container runtime availability
@@ -183,48 +129,93 @@ check_container_runtime() {
         exit 1
     fi
 
-    # Docker-specific permissions check
-    if [ "$container_runtime" = "docker" ] && ! (groups | grep -q docker) && [ "$(id -u)" -ne 0 ]; then
-        error "Current user is not in the docker group and not root."
-        error "Please run 'sudo usermod -aG docker $USER' and log out and back in."
-        exit 1
-    fi
-
     log "Container runtime check passed: $container_runtime"
 }
 
-# Function to ensure workspace directory exists
+# A bind mount hides the image's dotfiles and Miniconda. Seed an empty home
+# once from a stopped container. Do not execute the image or overwrite user data.
+initialize_home() (
+    set -e
+    local seed="" staging=""
+    cleanup_seed() {
+        if [[ -n $seed ]]; then "$container_runtime" rm -v "$seed" >/dev/null || warn "Could not remove seed container $seed"; fi
+        if [[ -n $staging ]]; then rm -rf -- "$staging"; fi
+    }
+    trap cleanup_seed EXIT
+
+    log "Initializing $container_home_dir from $image_name"
+    staging=$(mktemp -d "$workspace_dir/homes/.init.XXXXXXXX")
+    seed=$("$container_runtime" create "$image_name")
+    [[ -n $seed ]] || die "Could not create the home initialization container"
+    "$container_runtime" cp "$seed:/home/$container_user_name/." "$staging"
+    [[ ! -L $staging/.ssh && ! -L $staging/workspace ]] || die "Unexpected symlink in image home"
+    mkdir -p -- "$staging/workspace" "$staging/.ssh"
+    chmod 700 "$staging" "$staging/.ssh"
+    if [[ $host_user_id == 0 ]]; then
+        chown -hR 1000:1000 "$staging"
+    fi
+    # A failed copy leaves no half-populated home. rename refuses a non-empty target.
+    mv -T -- "$staging" "$container_home_dir"
+    staging=""
+)
+
 ensure_workspace() {
+    container_home_dir="$workspace_dir/homes/$container_name"
+    # Preserve the previous code path across upgrades and changes of -w.
     container_workspace_dir="$workspace_dir/$container_name"
-    
-    if [ ! -d "$container_workspace_dir" ]; then
+    mkdir -p -- "$workspace_dir"
+    mkdir -p -m 700 -- "$workspace_dir/homes"
+    [[ ! -L $container_home_dir ]] || die "Refusing a symlink as the container home: $container_home_dir"
+    if [[ ! -d $container_home_dir || -z $(ls -A -- "$container_home_dir") ]]; then
+        initialize_home
+    fi
+    if [[ ! -d $container_workspace_dir ]]; then
         log "Creating workspace directory: $container_workspace_dir"
-        mkdir -p "$container_workspace_dir"
-    else
-        log "Workspace directory exists: $container_workspace_dir"
+        mkdir -- "$container_workspace_dir"
+        if [[ $host_user_id == 0 ]]; then
+            chown 1000:1000 "$container_workspace_dir" || warn "Check workspace write access for UID 1000"
+        fi
     fi
 }
 
-# Function to build Docker image
-build_image() {
-    # Parse OS configuration
-    local os_config="${OS_CONFIGS[$os_version]}"
-    if [ -z "$os_config" ]; then
-        error "Invalid OS version: $os_version"
-        error "Use -l to list available OS versions"
-        exit 1
+# FROM is resolved before any Dockerfile RUN instruction or build proxy can help.
+select_base_image() {
+    local ref
+    local -a candidates=("$base_image") pull=("$container_runtime" pull)
+    if [ -z "$base_override" ]; then
+        if [[ $base_image == docker.io/* ]]; then
+            candidates+=("mirror.gcr.io/${base_image#docker.io/}")
+        fi
+        case "$region" in
+            auto) candidates+=("m.daocloud.io/$base_image") ;;
+            cn) candidates=("m.daocloud.io/$base_image" "${candidates[@]}") ;;
+        esac
     fi
-    
-    read -r base_image distro_name distro_version distro_codename <<< "$os_config"
-    
-    # Generate image name
-    image_name="dev_${os_version}_${build_mode}_${host_user_name}"
-    
-    log "Building container image: $image_name with $container_runtime"
-    log "Base image: $base_image"
-    log "Build mode: $build_mode"
-    log "Distro args: name=$distro_name, version=$distro_version, codename=$distro_codename"
 
+    for ref in "${candidates[@]}"; do
+        if "$container_runtime" image inspect "$ref" >/dev/null 2>&1; then
+            log "Using cached base image: $ref"
+            base_image=$ref
+            return
+        fi
+    done
+    if (( ${#candidates[@]} > 1 )) && command -v timeout >/dev/null; then
+        pull=(timeout 90 "${pull[@]}")
+    fi
+    for ref in "${candidates[@]}"; do
+        log "Pulling base image: $ref"
+        if "${pull[@]}" "$ref"; then
+            base_image=$ref
+            return
+        fi
+        warn "Could not pull $ref"
+    done
+    die "No base image available. Check the runtime daemon proxy or specify --base-image REF."
+}
+
+build_image() {
+    select_base_image
+    log "Building $image_name from $base_image"
     # Build arguments
     build_args=(
         --build-arg "BASE_IMAGE=${base_image}"
@@ -233,23 +224,27 @@ build_image() {
         --build-arg "DISTRO_CODENAME=${distro_codename}"
         --build-arg "BUILD_MODE=${build_mode}"
         --build-arg "USER_NAME=${container_user_name}"
-        --build-arg "USER_PASSWD=${container_passwd}" 
-        --build-arg "HOST_USER_ID=${host_user_id}"
-        --build-arg "HOST_GROUP_ID=${host_group_id}"
+        --build-arg "SOURCE_REGION=$region"
+        --label "devcontainer.os=$os_version"
+        --label "devcontainer.mode=$build_mode"
         -t "$image_name"
         --network host
     )
 
+    if [ "$container_runtime" = podman ]; then
+        build_args+=(--pull=never)
+    fi
+
     # Add proxy arguments if set
     if [ -n "$http_proxy" ]; then
-        build_args+=(--build-arg "HTTP_PROXY=$http_proxy")
+        build_args+=(--build-arg "HTTP_PROXY=$http_proxy" --build-arg "http_proxy=$http_proxy")
     fi
     if [ -n "$https_proxy" ]; then
-        build_args+=(--build-arg "HTTPS_PROXY=$https_proxy")
+        build_args+=(--build-arg "HTTPS_PROXY=$https_proxy" --build-arg "https_proxy=$https_proxy")
     fi
 
     # Build container image
-    if "$container_runtime" build "${build_args[@]}" .; then
+    if "$container_runtime" build "${build_args[@]}" "$project_dir"; then
         log "Container image built successfully"
     else
         error "Container build failed"
@@ -259,37 +254,35 @@ build_image() {
 
 # Function to run Docker container
 run_container() {
-    # Generate container name based on configuration
-    image_name="dev_${os_version}_${build_mode}_${host_user_name}"
-    container_name="dev_${os_version}_${build_mode}_${container_user_name}"
-    
+    local replace_existing=false
+    "$container_runtime" image inspect "$image_name" >/dev/null || die "Missing local image: $image_name"
+    if [ -n "$ssh_key" ]; then
+        [[ -f $ssh_key && -r $ssh_key ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$ssh_key" ||
+            die "--ssh-key requires an OpenSSH public key file"
+        ssh_key=$(realpath -- "$ssh_key")
+    fi
     # Check if container with the same name already exists
     if "$container_runtime" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
         warn "Container '$container_name' already exists."
         
-        # In CI environment, automatically remove
-        if [ "${CI}" = "true" ]; then
-            log "CI environment detected, automatically removing existing container..."
-            "$container_runtime" rm -f "$container_name" || { error "Failed to remove container"; exit 1; }
-        else
-            read -p "Do you want to remove it and create a new one? (y/n): " -n 1 -r
+        if [[ ${CI:-} != true ]]; then
+            warn "Back up any unmounted data, including the home of containers created by older versions."
+            read -p "Remove it and create a new one? (y/n): " -n 1 -r
             echo
-            if [[ $REPLY =~ ^[Yy]$ ]]; then
-                log "Removing existing container..."
-                "$container_runtime" rm -f "$container_name" || { error "Failed to remove container"; exit 1; }
-            else
+            if [[ ! $REPLY =~ ^[Yy]$ ]]; then
                 warn "Exiting without creating a new container."
                 exit 0
             fi
         fi
+        replace_existing=true
     fi
 
+    # Finish initialization before removing a previous container.
     ensure_workspace
-    
+    if [[ $replace_existing == true ]]; then
+        "$container_runtime" rm -fv "$container_name" || die "Failed to remove container"
+    fi
     log "Running container: $container_name via $container_runtime"
-
-    # Container workspace directory
-    container_workspace_dir="$workspace_dir/$container_name"
 
     # SSH port publish rule
     if [ "$ssh_host_port" = "0" ]; then
@@ -301,8 +294,7 @@ run_container() {
 
     # Run Docker container with proper arguments
     run_args=(
-        -d --privileged
-        --cap-add=SYS_PTRACE --security-opt seccomp=unconfined
+        -d --cap-add=SYS_PTRACE
         --name="$container_name"
         --hostname="$container_name"
         -e "HOST_PERMS=$host_user_id:$host_group_id"
@@ -311,8 +303,19 @@ run_container() {
         --label "host_user=$host_user_name"
         --label "os_version=$os_version"
         --label "build_mode=$build_mode"
+        -v "$container_home_dir:/home/$container_user_name"
         -v "$container_workspace_dir:/home/$container_user_name/workspace"
     )
+
+    if [ "$privileged" = true ]; then
+        run_args+=(--privileged)
+    fi
+    if [ -n "$ssh_key" ]; then
+        run_args+=(-v "$ssh_key:/run/dev-container.pub:ro")
+    fi
+    if [ "$container_runtime" = podman ] && [ "$host_user_id" != 0 ]; then
+        run_args+=(--userns=keep-id --user 0:0)
+    fi
 
     # Add GPU support if the runtime can expose it
     if [ "$container_runtime" = "docker" ]; then
@@ -328,6 +331,9 @@ run_container() {
     # Run the container
     if "$container_runtime" run "${run_args[@]}" "$image_name"; then
         log "Container successfully created and started"
+        if [[ -z $ssh_key ]]; then
+            log "To set a password for SSH and sudo: $container_runtime exec -it $container_name passwd $container_user_name"
+        fi
     else
         error "Container run failed"
         exit 1
@@ -340,9 +346,6 @@ run_container() {
 
 # Function to query and display container IP
 query_ip() {
-    # Generate container name based on configuration
-    container_name="dev_${os_version}_${build_mode}_${container_user_name}"
-    
     # Check if container exists and is running
     if ! "$container_runtime" ps --format '{{.Names}}' | grep -q "^${container_name}$"; then
         error "Container '$container_name' is not running"
@@ -355,32 +358,17 @@ query_ip() {
     forwarded_host=""
     forwarded_port=""
 
-    if [ "$container_runtime" = "podman" ]; then
-        container_ip=$(podman inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$container_name" 2>/dev/null || true)
-        port_mapping=$(podman port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
-        if [ -n "$port_mapping" ]; then
-            forwarded_host=$(echo "$port_mapping" | awk -F: '{print $1}')
-            forwarded_port=$(echo "$port_mapping" | awk -F: '{print $NF}')
-        fi
-    else
-        container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name" 2>/dev/null || true)
-        port_mapping=$(docker port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
-        if [ -n "$port_mapping" ]; then
-            forwarded_host=$(echo "$port_mapping" | awk -F: '{print $1}')
-            forwarded_port=$(echo "$port_mapping" | awk -F: '{print $NF}')
-        fi
+    container_ip=$("$container_runtime" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name" 2>/dev/null || true)
+    port_mapping=$("$container_runtime" port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
+    if [ -n "$port_mapping" ]; then
+        forwarded_host=${port_mapping%:*}
+        forwarded_host=${forwarded_host#\[}
+        forwarded_host=${forwarded_host%\]}
+        forwarded_port=${port_mapping##*:}
     fi
 
     if [ -n "$container_ip" ]; then
         log "Container IP: $container_ip"
-        if [ "$container_runtime" = "podman" ]; then
-            log "SSH command: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
-        else
-            log "SSH command: ssh $container_user_name@$container_ip"
-        fi
-        
-        # Log container info for future reference
-        echo "$(date): $container_name info: $container_user_name@$container_ip"
     else
         warn "Could not retrieve container IP address; fallback to SSH via forwarded host port"
     fi
@@ -400,104 +388,148 @@ query_ip() {
 
 # Function to stop and remove container
 stop_container() {
-    # Generate container name based on configuration
-    container_name="dev_${os_version}_${build_mode}_${container_user_name}"
-    
     if "$container_runtime" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
         log "Stopping and removing container: $container_name"
-        "$container_runtime" rm -f "$container_name"
+        "$container_runtime" rm -fv "$container_name"
         log "Container removed successfully"
     else
         warn "Container '$container_name' does not exist"
     fi
 }
 
-# Parse command line options
-mode="all"
-while getopts "o:m:p:bricslh" opt; do
-    case ${opt} in
-        o )
-            os_version="$OPTARG"
-            if [ -z "${OS_CONFIGS[$os_version]}" ]; then
-                error "Invalid OS version: $os_version"
-                error "Use -l to list available OS versions"
-                exit 1
-            fi
-            ;;
-        m )
-            build_mode="$OPTARG"
-            if [ "$build_mode" != "minimal" ] && [ "$build_mode" != "full" ]; then
-                error "Invalid build mode: $build_mode (must be 'minimal' or 'full')"
-                exit 1
-            fi
-            ;;
-        p )
-            container_runtime="$OPTARG"
-            if [ "$container_runtime" != "docker" ] && [ "$container_runtime" != "podman" ]; then
-                error "Unsupported container runtime: $container_runtime (supported: docker, podman)"
-                exit 1
-            fi
-            ;;
-        b )
-            mode="build"
-            ;;
-        r )
-            mode="run"
-            ;;
-        i )
-            mode="ip"
-            ;;
-        s )
-            mode="stop"
-            ;;
-        c )
-            mode="config"
-            ;;
-        l )
-            list_os_versions
-            exit 0
-            ;;
-        h )
-            show_usage
-            exit 0
-            ;;
-        \? )
-            show_usage
-            exit 1
-            ;;
+validate_config() {
+    [[ -n ${OS_CONFIGS[$os_version]:-} ]] || die "Invalid OS version: $os_version"
+    [[ $build_mode == minimal || $build_mode == full ]] || die "Invalid build mode: $build_mode"
+}
+
+# Use image metadata, never the source host's username or workspace path.
+use_portable_image() {
+    local metadata source_os source_mode
+    metadata=$("$container_runtime" image inspect --format \
+        '{{index .Config.Labels "devcontainer.os"}} {{index .Config.Labels "devcontainer.mode"}}' "$1")
+    read -r source_os source_mode <<< "$metadata"
+    [[ -n $source_os && -n $source_mode ]] || die "Missing dev-container labels. Rebuild the source image with this setup.sh."
+    [[ -z $requested_os || $requested_os == "$source_os" ]] || die "Image OS is $source_os"
+    [[ -z $requested_mode || $requested_mode == "$source_mode" ]] || die "Image mode is $source_mode"
+    os_version=$source_os
+    build_mode=$source_mode
+    validate_config
+    container_name="dev_${os_version}_${build_mode}_${container_user_name}"
+    image_name=$1
+}
+
+save_image() {
+    local file=$1 tmp ref=$image_name
+    # Docker saves every tag in a repository if the tag is omitted.
+    if [[ ${ref##*/} != *:* ]]; then ref+=:latest; fi
+    # Never truncate an existing archive, even if saving fails halfway through.
+    [[ ! -e $file && ! -L $file ]] || die "Archive already exists: $file"
+    tmp=$(mktemp -- "$file.XXXXXX")
+    if "$container_runtime" save "$ref" > "$tmp" && ln -T -- "$tmp" "$file"; then
+        rm -- "$tmp"
+        log "Saved $ref to $file"
+    else
+        rm -- "$tmp"
+        die "Could not save $file. Choose a new writable path."
+    fi
+}
+
+load_image() {
+    local output ref
+    output=$("$container_runtime" load -i "$1")
+    printf '%s\n' "$output"
+    ref=$(sed -n 's/^Loaded image: //p' <<< "$output")
+    [[ -n $ref && $ref != *$'\n'* && $ref != -* ]] || die "Expected a single tagged image from --save"
+    use_portable_image "$ref"
+}
+
+set_action() {
+    [[ -z $action ]] || die "Choose only one action (see --help)"
+    action=$1
+    target=${2:-}
+}
+
+action=""
+requested_os=""
+requested_mode=""
+while (($#)); do
+    case "$1" in
+        -h|--help) show_usage; exit 0 ;;
+        -l|--list) list_os_versions; exit 0 ;;
+        -b|--build) set_action build ;;
+        -r|--run) set_action run ;;
+        -s|--stop) set_action stop ;;
+        -i|--ip) set_action ip ;;
+        -c|--config) set_action config ;;
+        --privileged) privileged=true ;;
+        -o|--os|-m|--mode|-p|--container-runtime|-w|--workspace-dir|-a|--ssh-bind-address|-P|--ssh-host-port|\
+        --ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
+            [[ -n ${2:-} && $2 != -* ]] || die "Missing value for $1"
+            case "$1" in
+                -o|--os) requested_os=$2; os_version=$2 ;;
+                -m|--mode) requested_mode=$2; build_mode=$2 ;;
+                -p|--container-runtime) container_runtime=$2 ;;
+                -w|--workspace-dir) workspace_dir=$2 ;;
+                -a|--ssh-bind-address) ssh_bind_address=$2 ;;
+                -P|--ssh-host-port) ssh_host_port=$2 ;;
+                --ssh-key) ssh_key=$2 ;;
+                --region) region=$2 ;;
+                --base-image) base_override=$2 ;;
+                --image) image_override=$2 ;;
+                *) set_action "${1#--}" "$2" ;;
+            esac
+            shift ;;
+        *) die "Unknown option: $1 (see --help)" ;;
     esac
+    shift
 done
 
-# Re-evaluate workspace directory after runtime override
-resolve_workspace_dir
-
-# Main execution based on mode
+action=${action:-build}
+validate_config
+if [[ -z $container_runtime ]]; then
+    if command -v podman >/dev/null; then container_runtime=podman; else container_runtime=docker; fi
+fi
+[[ $container_runtime == docker || $container_runtime == podman ]] || die "Invalid runtime: $container_runtime"
+[[ $region == auto || $region == cn || $region == global ]] || die "Invalid region: $region"
+[[ $ssh_host_port =~ ^[0-9]{1,5}$ ]] && ((10#$ssh_host_port <= 65535)) || die "SSH port must be 0..65535"
+ssh_host_port=$((10#$ssh_host_port))
+if [[ $ssh_bind_address =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    for octet in ${ssh_bind_address//./ }; do
+        ((10#$octet <= 255)) || die "Invalid SSH bind address"
+    done
+elif [[ $ssh_bind_address =~ ^[a-fA-F0-9:]*:[a-fA-F0-9:]*:[a-fA-F0-9:]*$ ]]; then
+    ssh_bind_address="[$ssh_bind_address]"
+else
+    die "Expected an IPv4 or IPv6 SSH bind address"
+fi
+if [[ -n $image_override && $action != run && $action != save && $action != push ]]; then
+    die "--image requires --run, --save or --push"
+fi
+[[ $workspace_dir != *:* ]] || die "Workspace path cannot contain ':'"
+workspace_dir=$(realpath -m -- "$workspace_dir")
+read -r base_image distro_name distro_version distro_codename <<< "${OS_CONFIGS[$os_version]}"
+base_image=${base_override:-$base_image}
+image_name=${image_override:-dev_${os_version}_${build_mode}_${host_user_name}}
+container_name="dev_${os_version}_${build_mode}_${container_user_name}"
+if [[ $action == config ]]; then show_config; exit 0; fi
 check_container_runtime
 
-case $mode in
-    "all")
-        show_config
-        build_image
-        run_container
-        query_ip
-        ;;
-    "build")
-        show_config
-        build_image
-        run_container
-        query_ip
-        ;;
-    "run")
-        run_container
-        query_ip
-        ;;
-    "ip")
-        query_ip
-        ;;
-    "stop")
-        stop_container
-        ;;
-    "config")
-        show_config
-        ;;
+case $action in
+    build) show_config; build_image ;;
+    run) if [[ -n $image_override ]]; then use_portable_image "$image_name"; fi ;;
+    pull) "$container_runtime" pull "$target"; use_portable_image "$target" ;;
+    load) load_image "$target" ;;
+    snapshot)
+        warn "Snapshots exclude /home/$container_user_name and its workspace. Review system files for credentials before sharing."
+        "$container_runtime" commit "$container_name" "$target"
+        exit 0 ;;
+    save) save_image "$target"; exit 0 ;;
+    push)
+        if [[ $image_name != "$target" ]]; then "$container_runtime" tag "$image_name" "$target"; fi
+        "$container_runtime" push "$target"
+        exit 0 ;;
+    ip) query_ip; exit 0 ;;
+    stop) stop_container; exit 0 ;;
 esac
+run_container
+query_ip

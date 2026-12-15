@@ -30,10 +30,18 @@ This repository provides a highly customizable development container environment
 ### 运行时行为
 
 - 默认运行时优先级：`podman` → `docker`
-- 默认挂载工作目录：
-  - Docker：`/home/$(whoami)/workspace`
-  - Podman：`/var/lib/podman/$(whoami)/mounts/workspace`
-- 也可以通过 `WORKSPACE_DIR` 覆盖，或使用 `-p` 显式指定运行时
+- Docker 和 Podman 均默认使用 `setup.sh` 同级的 `workspace/`，与启动命令时所在的目录无关。用 `-w DIR` 更改根目录，`-c` 查看实际路径。
+
+以 `./setup.sh -p docker -o ubuntu2404 -m full` 为例：
+
+| 项目下的宿主机路径 | 容器内路径 | 内容 |
+|---|---|---|
+| `workspace/homes/dev_ubuntu2404_full_sheen/` | `/home/sheen` | 用户配置、`.ssh`、`.vscode-server`、Miniconda、缓存等 |
+| `workspace/dev_ubuntu2404_full_sheen/` | `/home/sheen/workspace` | 项目代码，保留原有的工作区目录结构 |
+
+首次启动时，脚本把镜像自带的用户环境复制到空的主目录。重建容器时会复用已有内容，`-s` 也会保留两个宿主机目录。更新镜像后，已有主目录不会被新镜像覆盖。需要全新环境时可指定另一个 `-w`。Docker 镜像、构建缓存、日志和其他未挂载路径仍由当前 Docker 服务管理。
+
+默认 `workspace/` 已从 Git 和构建上下文中排除。请保护其中的 SSH 私钥。升级旧容器前，请先备份其未挂载的主目录文件。继续使用之前的 `-w` 路径即可沿用原项目代码。
 
 ### Docker 与 Podman 对比
 
@@ -57,10 +65,10 @@ chmod +x setup.sh
 ./setup.sh
 
 # 显式强制使用 Podman
-CONTAINER_RUNTIME=podman ./setup.sh
+./setup.sh -p podman
 
 # 需要时显式使用 Docker
-CONTAINER_RUNTIME=docker ./setup.sh
+./setup.sh -p docker -a 127.0.0.1 -P 2222
 
 # 或者指定操作系统版本和构建模式
 ./setup.sh -o ubuntu2404 -m full       # Ubuntu 24.04，完整模式
@@ -74,7 +82,7 @@ CONTAINER_RUNTIME=docker ./setup.sh
 项目支持两种构建模式：
 
 - **full（完整模式）**（默认）：包含所有开发工具
-  - LLVM/Clang 工具链（版本 18）
+  - LLVM/Clang 工具链（Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18）
   - ZSH 搭配 Oh My Zsh 及插件
   - Miniconda Python 发行版
   - 完整的开发环境
@@ -109,7 +117,18 @@ CONTAINER_RUNTIME=docker ./setup.sh
 | `-i` | 仅显示容器 IP                  |
 | `-s` | 停止并删除容器                 |
 | `-c` | 显示当前配置信息               |
-| `-p RUNTIME` | 选择运行时：`docker` 或 `podman` |
+| `-w, --workspace-dir DIR` | 主目录与项目代码的根目录，默认位于项目的 `workspace/` |
+| `-a, --ssh-bind-address IP` | SSH 绑定地址，默认 `127.0.0.1` |
+| `-P, --ssh-host-port PORT` | 宿主机 SSH 端口，默认 `2222`，`0` 自动分配 |
+| `--ssh-key FILE` | 只读挂载 OpenSSH 公钥文件 |
+| `--region auto/global/cn` | 切换构建源顺序 |
+| `--base-image REF` | 指定唯一基础镜像，可使用私有仓库或摘要 |
+| `--snapshot REF` | 将挂载目录以外的改动保存到本地镜像 |
+| `--save FILE` / `--load FILE` | 导出镜像到新 tar 文件，或导入并启动 |
+| `--push REF` / `--pull REF` | 发布镜像，或下载并启动 |
+| `--image REF` | 指定 `-r`、`--push`、`--save` 使用的本地镜像 |
+| `--privileged` | 显式启用特权模式，仅用于可信环境 |
+| `-p, --container-runtime RUNTIME` | 选择运行时：`docker` 或 `podman` |
 | `-l` | 列出可用的操作系统版本         |
 | `-h` | 显示帮助信息                   |
 
@@ -132,56 +151,41 @@ CONTAINER_RUNTIME=docker ./setup.sh
 ./setup.sh -s
 ```
 
-### 环境变量
+### 网络、地区和登录
 
-- 可通过设置 `HTTP_PROXY` 和 `HTTPS_PROXY` 环境变量为构建和运行配置代理。
-- 可通过 `CONTAINER_RUNTIME` 设为 `docker` 或 `podman` 覆盖自动检测。
-- 可通过 `WORKSPACE_DIR` 覆盖默认宿主机工作区挂载目录。
-- 可通过 `SSH_BIND_ADDRESS` 设置 SSH 端口转发的宿主机绑定地址（默认：`127.0.0.1`）。
-- 可通过 `SSH_HOST_PORT` 设置 SSH 转发端口（默认：`2222`，设为 `0` 表示自动分配空闲端口）。
+`setup.sh` 只通过命令行接收工作区、运行时、SSH 地址和端口。使用 `-c` 预览配置。旧版的四个环境变量不再生效。
 
-## ⚠️ 注意
+- 默认 `--region auto` 先检查本地缓存。以 Ubuntu 为例，缓存未命中时依次拉取 Docker Hub、[Google 缓存](https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images)、[DaoCloud](https://docs.daocloud.io/tf/community/mirror/)。有 `timeout` 时每个候选源最多等待 90 秒。镜像可能不齐全。只信任指定仓库时用 `--base-image`，并确保与 `-o` 匹配。
+- `--region cn` 优先使用国内源，`--region global` 不使用国内镜像。Dockerfile 为系统仓库、LLVM 和 Miniconda 配置了官方与清华源。部分资源仍需要访问上游，例如 LLVM 签名密钥和 GitHub。
+- `HTTP_PROXY` 和 `HTTPS_PROXY` 传给构建步骤。若 `FROM` 超时，检查 [Docker 守护进程代理](https://docs.docker.com/engine/daemon/proxy/)。脚本不会改写宿主机配置。
+- 默认使用美国俄勒冈州（OR）的太平洋时间（`America/Los_Angeles`），自动切换夏令时。默认语言环境为 `en_US.UTF-8`，支持中文文件名和内容。可在容器中用 `LANG=zh_CN.UTF-8 date` 查看中文日期。
+- 镜像不带默认密码。启动时加 `--ssh-key "$HOME/.ssh/id_ed25519.pub"`，或运行 `docker exec -it dev_ubuntu2404_full_sheen passwd sheen` 为该容器设置 SSH 和 sudo 密码。按实际版本替换容器名。使用 `ssh -p 2222 sheen@127.0.0.1` 登录。
+- 默认关闭特权模式。仅在确有需要时对可信镜像传入 `--privileged`。
 
-> **默认容器用户密码为 `123456`。**  
-> 你可以在构建/运行容器前，编辑 `setup.sh` 顶部的变量，自定义容器用户名、密码、镜像名、容器名等参数。
+### 在两台机器间迁移
 
-> **通过跳板机（宿主机）SSH 访问容器：**
->
-> 对于 Podman，推荐使用以下代理方式通过跳板机访问容器，配置如下：
->
-> 示例 SSH 配置：
->
-> ```ssh-config
-> Host dev-container
->     HostName <container_ip>
->     User sheen
->     Port 2222
->     ProxyCommand cyclab-server
->
-> Host cyclab-server
->     HostName <jump_host_ip>
->     User <your_jump_host_user>
->     Port 22
-> ```
->
-> - `<container_ip>` 替换为你的容器 IP。
-> - `<jump_host_ip>` 和 `<your_jump_host_user>` 替换为跳板机的 IP 和用户名。
-> - 保存后，可直接连接：
->
-> ```shell
-> ssh dev-container
-> ```
->
-> Docker 仍然支持常规的直接连接或 `ProxyJump` 方案，但本项目默认推荐使用 Podman 方式。
+在源机器先构建。将示例仓库替换为自己的私有仓库，并在两台机器上按需登录。可选的快照和离线方式见[迁移示例](docs/EXAMPLES.md#migration)。
+
+```bash
+./setup.sh -p docker -o ubuntu2404 -m full -w /data/us
+docker login registry.example.com
+./setup.sh -p docker -o ubuntu2404 --push registry.example.com/team/dev:24.04-v1
+```
+
+新机器拉取本项目并执行以下命令。脚本读取镜像上的系统和模式标签，无需重新构建。
+
+```bash
+docker login registry.example.com
+./setup.sh -p docker --pull registry.example.com/team/dev:24.04-v1 -w /data/sg --ssh-key "$HOME/.ssh/id_ed25519.pub"
+```
+
+此时项目代码位于 `/data/sg/dev_ubuntu2404_full_sheen`，主目录位于 `/data/sg/homes/dev_ubuntu2404_full_sheen`。默认发布构建镜像。`--snapshot` 可保留在 `/opt` 等非挂载路径下安装的软件。两个挂载目录中的修改都要单独同步，包括后来安装到主目录的 Conda 环境。发布前请检查凭据，只恢复可信、架构兼容的镜像。
 
 ---
 
 ## 🏗️ 容器细节
 
 - **默认容器用户：** `sheen`
-- **默认密码：** `123456`
-- **工作区挂载：** 宿主机 `~/workspace/dev_<os_version>_<mode>_<username>` 挂载到容器 `/home/sheen/workspace`
-  - 示例：Ubuntu 22.04 完整模式下为 `~/workspace/dev_ubuntu2204_full_sheen`
 - **容器命名：** 容器名称基于操作系统版本和构建模式
   - 格式：`dev_<os_version>_<mode>_<username>`
   - 示例：`dev_ubuntu2204_full_sheen`
@@ -271,7 +275,7 @@ cd scripts
 | 功能 | 完整模式 | 精简模式 |
 |------|----------|----------|
 | Shell | ZSH + Oh My Zsh | Bash |
-| LLVM/Clang | ✅ 版本 18 | ❌ |
+| LLVM/Clang | ✅ Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18 | ❌ |
 | Python 发行版 | Miniconda | 系统 Python 3 |
 | 开发工具 | 完整套装 | 仅必要工具（gcc、git、cmake） |
 | 镜像大小 | 较大（~2-3GB） | 较小（~800MB-1GB） |
@@ -287,7 +291,7 @@ cd scripts
 - **助手函数:** 提供手动安装命令
 
 #### 开发工具
-- **LLVM/Clang:** 完整工具链（版本 18），包括 clangd、lld、lldb
+- **LLVM/Clang:** 完整工具链（Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18），包括 clangd、lld、lldb
 - **Python:** Miniconda 发行版，带 conda 包管理器
 - **构建工具:** gcc、cmake、ninja、make、autotools
 - **额外工具:** ripgrep、tmux、jq 等

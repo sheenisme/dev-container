@@ -1,0 +1,35 @@
+#!/bin/bash
+set -eu
+
+user=${DEV_USER:-sheen}
+home=/home/$user
+IFS=: read -r uid gid <<< "${HOST_PERMS:-1000:1000}"
+[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || { echo "Invalid HOST_PERMS" >&2; exit 1; }
+if [[ $uid == 0 ]]; then uid=1000; gid=1000; fi
+old_uid=$(id -u "$user")
+old_gid=$(id -g "$user")
+
+if [[ $old_uid != "$uid" || $old_gid != "$gid" ]]; then
+    if [[ $old_uid != "$uid" ]] && getent passwd "$uid" >/dev/null; then
+        echo "Cannot map $user to UID $uid, already in use in the image" >&2
+        exit 1
+    fi
+    if ! getent group "$gid" >/dev/null; then
+        groupmod -g "$gid" "$user"
+    fi
+    # usermod -u would recursively change ownership of the bind-mounted workspace.
+    usermod -d /nonexistent-dev-container-home "$user"
+    usermod -u "$uid" -g "$gid" "$user"
+    usermod -d "$home" "$user"
+    # setup.sh owns the bind-mounted home. Never recursively chown host files.
+    if ! grep -Fq " $home " /proc/self/mountinfo; then
+        find "$home" -path "$home/workspace" -prune -o -uid "$old_uid" -exec chown -h "$uid:$gid" {} +
+    fi
+fi
+
+# The anonymous volume keeps the host identity across restarts and out of snapshots.
+key=/var/lib/dev-container/ssh/ssh_host_ed25519_key
+mkdir -p /run/sshd /var/lib/dev-container/ssh
+if [[ ! -s $key ]]; then ssh-keygen -q -t ed25519 -N '' -f "$key"; fi
+exec /usr/sbin/sshd -D -e -h "$key" -o "AllowUsers=$user" -o PermitRootLogin=no \
+    -o 'AuthorizedKeysFile=.ssh/authorized_keys /run/dev-container.pub'

@@ -1,18 +1,17 @@
-ARG BASE_IMAGE=ubuntu:22.04
+# setup.sh checks local images and pulls before FROM, including mirror.gcr.io
+# and m.daocloud.io/docker.io. Direct builds may pass any trusted BASE_IMAGE.
+ARG BASE_IMAGE=docker.io/library/ubuntu:22.04
 FROM ${BASE_IMAGE}
 
-# User configuration
-ARG USER_NAME=sheen      # Default username if not provided
-ARG USER_PASSWD          # Password for the user (required)
-ARG HOST_USER_ID=1000    # Host user ID for proper permissions
-ARG HOST_GROUP_ID=1000   # Host group ID for proper permissions
-ARG BUILD_MODE=full      # Build mode: minimal or full
-RUN test -n "${USER_PASSWD}" || { echo "USER_PASSWD not set"; exit 1; }
+ARG USER_NAME=sheen
+ARG BUILD_MODE=full
+ARG SOURCE_REGION=auto
+ENV DEV_USER=${USER_NAME}
 
 # Environment variables for distribution information
 ARG DISTRO_NAME=ubuntu
-ARG DISTRO_VERSION
-ARG DISTRO_CODENAME
+ARG DISTRO_VERSION=22.04
+ARG DISTRO_CODENAME=jammy
 RUN test -n "${DISTRO_VERSION}" || { echo "DISTRO_VERSION not set"; exit 1; } && \
     test -n "${DISTRO_CODENAME}" || { echo "DISTRO_CODENAME not set"; exit 1; }
 ENV container=oci
@@ -20,47 +19,28 @@ ENV distro=${DISTRO_NAME}${DISTRO_VERSION}
 ENV distro_codename=${DISTRO_CODENAME}
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Configure package manager sources based on distribution
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    # Use Tsinghua mirror
-    sed -i 's@http://archive.ubuntu.com/@http://mirrors.tuna.tsinghua.edu.cn/@g' /etc/apt/sources.list || \
-    sed -i 's@http://archive.ubuntu.com/@http://mirrors.tuna.tsinghua.edu.cn/@g' /etc/apt/sources.list.d/ubuntu.sources; \
-    sed -i 's@http://security.ubuntu.com/@http://mirrors.tuna.tsinghua.edu.cn/@g' /etc/apt/sources.list || \
-    sed -i 's@http://security.ubuntu.com/@http://mirrors.tuna.tsinghua.edu.cn/@g' /etc/apt/sources.list.d/ubuntu.sources; \
-fi
-
-# Install base packages
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    apt update && apt install -y ca-certificates && update-ca-certificates; \
-elif [ "${DISTRO_NAME}" = "centos" ]; then \
-    # CentOS 7 is EOL, use Tsinghua vault repositories
-    if grep -q "CentOS Linux release 7" /etc/centos-release 2>/dev/null || [ "${DISTRO_VERSION}" = "7" ]; then \
-        sed -i \
-            -e 's|^mirrorlist=|#mirrorlist=|g' \
-            -e 's|^#baseurl=http://mirror.centos.org/centos/\$releasever|baseurl=https://mirrors.tuna.tsinghua.edu.cn/centos-vault/7.9.2009|g' \
-            -e 's|^#baseurl=http://mirror.centos.org|baseurl=https://mirrors.tuna.tsinghua.edu.cn/centos-vault/7.9.2009|g' \
-            /etc/yum.repos.d/CentOS-*.repo; \
-    else \
-        # CentOS Stream 8 - use Tsinghua vault path
-        sed -i \
-            -e 's|^mirrorlist=|#mirrorlist=|g' \
-            -e 's|^#baseurl=http://mirror.centos.org/\$contentdir/\$stream|baseurl=https://mirrors.tuna.tsinghua.edu.cn/centos-vault/8-stream|g' \
-            -e 's|^#baseurl=http://mirror.centos.org|baseurl=https://mirrors.tuna.tsinghua.edu.cn/centos-vault/8-stream|g' \
-            /etc/yum.repos.d/CentOS-Stream-*.repo; \
-    fi; \
-    yum install -y ca-certificates && update-ca-trust; \
-fi
+# Oregon (OR), USA — Pacific time
+ENV TZ=America/Los_Angeles
+COPY docker/configure-sources.sh /usr/local/bin/configure-sources
+RUN case "$SOURCE_REGION" in \
+        auto) configure-sources global cn ;; \
+        cn) configure-sources cn global ;; \
+        global) configure-sources global ;; \
+        *) echo 'Invalid SOURCE_REGION' >&2; exit 1 ;; \
+    esac
 
 # Install essential tools
 RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    apt update && apt install -y \
+    apt-get install -y \
         software-properties-common gpg gnupg gnupg2 \
-        openssh-server sudo curl wget vim locales; \
+        openssh-server sudo curl wget vim locales tzdata && rm -f /etc/ssh/ssh_host_*; \
 elif [ "${DISTRO_NAME}" = "centos" ]; then \
     yum install -y \
         epel-release && \
     yum install -y \
-        openssh-server sudo curl wget vim; \
+        openssh-server sudo curl wget vim tzdata && rm -f /etc/ssh/ssh_host_* && \
+    if [ "$DISTRO_VERSION" = 8 ]; then yum install -y glibc-langpack-en glibc-langpack-zh; \
+    else yum install -y glibc-common; fi; \
 fi
 
 # Install zsh only in full mode
@@ -174,30 +154,25 @@ elif [ "${DISTRO_NAME}" = "centos" ]; then \
     yum clean all; \
 fi
 
-# Set the locale and timezone
-ENV TZ=Asia/Shanghai
-RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    locale-gen en_US.UTF-8 && \
-    update-locale LANG=en_US.UTF-8; \
-fi && \
-ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
-
-# Create group with host GID first, then user with host UID/GID
-RUN DEFAULT_SHELL=$(if [ "${BUILD_MODE}" = "full" ] && command -v zsh >/dev/null 2>&1; then which zsh; else which bash; fi) && \
-    groupadd -g ${HOST_GROUP_ID} ${USER_NAME} && \
-    useradd -m -u ${HOST_USER_ID} -g ${HOST_GROUP_ID} -s $DEFAULT_SHELL ${USER_NAME} && \
-    echo ${USER_NAME}:${USER_PASSWD} | chpasswd && \
-    usermod -aG sudo ${USER_NAME} || usermod -aG wheel ${USER_NAME}
-
-# Configure SSH server
-RUN mkdir -p /var/run/sshd && \
-    if [ "${DISTRO_NAME}" = "centos" ]; then \
-        ssh-keygen -A; \
+# US conventions with UTF-8 in both non-interactive and SSH sessions.
+RUN if [ "$DISTRO_NAME" = ubuntu ]; then \
+        locale-gen en_US.UTF-8 zh_CN.UTF-8 && update-locale LANG=en_US.UTF-8; \
+    else \
+        printf 'LANG=en_US.UTF-8\n' > /etc/locale.conf; \
     fi && \
-    echo 'PermitRootLogin no' >> /etc/ssh/sshd_config && \
-    echo 'PasswordAuthentication yes' >> /etc/ssh/sshd_config && \
-    echo 'PubkeyAuthentication yes' >> /etc/ssh/sshd_config && \
-    echo "AllowUsers ${USER_NAME}" >> /etc/ssh/sshd_config
+    test -e "/usr/share/zoneinfo/$TZ" && \
+    ln -snf "/usr/share/zoneinfo/$TZ" /etc/localtime && echo "$TZ" > /etc/timezone && \
+    echo 'LANG=en_US.UTF-8' >> /etc/environment
+ENV LANG=en_US.UTF-8
+
+# Ubuntu 24.04 pre-allocates UID/GID 1000. Map host IDs only when starting.
+RUN set -e; \
+    if [ "$(id -u ubuntu 2>/dev/null)" = 1000 ]; then userdel -r ubuntu; fi; \
+    shell=/bin/bash; if [ "$BUILD_MODE" = full ]; then shell=$(command -v zsh); fi; \
+    groupadd -g 1000 "$USER_NAME"; \
+    useradd -m -u 1000 -g 1000 -s "$shell" "$USER_NAME"; \
+    if [ "$DISTRO_NAME" = ubuntu ]; then usermod -aG sudo "$USER_NAME"; \
+    else usermod -aG wheel "$USER_NAME"; fi
 
 # Install LLVM toolchain (only in full mode)
 ENV LLVM_VERSION=18
@@ -209,15 +184,23 @@ RUN if [ "${BUILD_MODE}" = "full" ]; then \
             SELECTED_LLVM_VERSION=${LLVM_VERSION}; \
         fi; \
         echo "Installing LLVM ${SELECTED_LLVM_VERSION} for ubuntu ${DISTRO_VERSION} (${distro_codename})"; \
-        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor > /etc/apt/trusted.gpg.d/llvm.gpg && \
-        echo "deb [signed-by=/etc/apt/trusted.gpg.d/llvm.gpg] https://mirrors.tuna.tsinghua.edu.cn/llvm-apt/${distro_codename}/ llvm-toolchain-${distro_codename}-${SELECTED_LLVM_VERSION} main" > /etc/apt/sources.list.d/llvm.list && \
-        apt update && apt install -y \
-            clang-${SELECTED_LLVM_VERSION} \
-            lld-${SELECTED_LLVM_VERSION} \
-            lldb-${SELECTED_LLVM_VERSION} \
-            llvm-${SELECTED_LLVM_VERSION} \
-            clangd-${SELECTED_LLVM_VERSION} \
-            libclang-${SELECTED_LLVM_VERSION}-dev && \
+        curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.key && \
+        gpg --dearmor -o /usr/share/keyrings/llvm.gpg /tmp/llvm.key && \
+        rm /tmp/llvm.key || exit 1; \
+        global=https://apt.llvm.org; cn=https://mirrors.tuna.tsinghua.edu.cn/llvm-apt; \
+        case "$SOURCE_REGION" in cn) sources="$cn $global";; global) sources="$global";; *) sources="$global $cn";; esac; \
+        installed=false; \
+        for source in $sources; do \
+            echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] $source/${distro_codename}/ llvm-toolchain-${distro_codename}-${SELECTED_LLVM_VERSION} main" > /etc/apt/sources.list.d/llvm.list; \
+            if apt-get -o APT::Update::Error-Mode=any update && apt-get install -y \
+                clang-${SELECTED_LLVM_VERSION} lld-${SELECTED_LLVM_VERSION} \
+                lldb-${SELECTED_LLVM_VERSION} llvm-${SELECTED_LLVM_VERSION} \
+                clangd-${SELECTED_LLVM_VERSION} libclang-${SELECTED_LLVM_VERSION}-dev; then \
+                installed=true; break; \
+            fi; \
+        done; \
+        "$installed" || exit 1; \
+        rm -rf /var/lib/apt/lists/*; \
         if [ -x "/usr/bin/clang-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clang clang /usr/bin/clang-${SELECTED_LLVM_VERSION} 100; fi && \
         if [ -x "/usr/bin/clang++-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-${SELECTED_LLVM_VERSION} 100; fi && \
         if [ -x "/usr/bin/llvm-config-${SELECTED_LLVM_VERSION}" ]; then update-alternatives --install /usr/bin/llvm-config llvm-config /usr/bin/llvm-config-${SELECTED_LLVM_VERSION} 100; fi && \
@@ -245,7 +228,7 @@ RUN mkdir -p /home/${USER_NAME}/.ssh && \
 
 # Create scripts directory and copy scripts
 RUN mkdir -p /home/${USER_NAME}/scripts
-COPY --chown=${USER_NAME}:${USER_NAME} ./scripts/ /home/${USER_NAME}/scripts/
+COPY --chown=1000:1000 ./scripts/set_proxy.sh /home/${USER_NAME}/scripts/
 RUN chmod +x /home/${USER_NAME}/scripts/*.sh
 
 # Install Oh My Zsh and plugins (only in full mode with zsh)
@@ -293,29 +276,18 @@ fi
 
 # Install Miniconda (only in full mode)
 RUN if [ "${BUILD_MODE}" = "full" ]; then \
-    set +e && \
-    echo "Attempting to install Miniconda..." && \
-    curl -L https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -o miniconda.sh && \
-    bash miniconda.sh -b -p $HOME/miniconda3 && \
-    rm miniconda.sh && \
-    if command -v zsh >/dev/null 2>&1; then \
-        echo 'export PATH="$HOME/miniconda3/bin:$PATH"' >> ~/.zshrc && \
-        if [ -d "$HOME/miniconda3/bin" ]; then \
-          $HOME/miniconda3/bin/conda init zsh || true; \
-          echo "Miniconda installed successfully"; \
-        else \
-          echo "Miniconda installation failed - path will need to be set manually"; \
+    global=https://repo.anaconda.com/miniconda; cn=https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda; \
+    case "$SOURCE_REGION" in cn) sources="$cn $global";; global) sources="$global";; *) sources="$global $cn";; esac; \
+    for source in $sources; do \
+        if curl -fsSL --retry 2 --connect-timeout 15 "$source/Miniconda3-latest-Linux-$(uname -m).sh" -o miniconda.sh && \
+            bash miniconda.sh -b -p "$HOME/miniconda3"; then \
+            echo 'export PATH="$HOME/miniconda3/bin:$PATH"' >> ~/.zshrc; \
+            "$HOME/miniconda3/bin/conda" init zsh || true; \
+            break; \
         fi; \
-    else \
-        echo 'export PATH="$HOME/miniconda3/bin:$PATH"' >> ~/.bashrc && \
-        if [ -d "$HOME/miniconda3/bin" ]; then \
-          $HOME/miniconda3/bin/conda init bash || true; \
-          echo "Miniconda installed successfully"; \
-        else \
-          echo "Miniconda installation failed - path will need to be set manually"; \
-        fi; \
-    fi; \
-    set -e; \
+    done; \
+    rm -f miniconda.sh; \
+    test -x "$HOME/miniconda3/bin/conda" || echo "Warning: Miniconda installation failed" >&2; \
 fi
 
 # Add terminal customizations (only in full mode with zsh)
@@ -340,9 +312,6 @@ fi
 # Switch back to root for final configuration
 USER root
 
-# Set proper ownership for home directory
-RUN chown -R ${USER_NAME}:${USER_NAME} /home/${USER_NAME}
-
 # Create workspace directory if it doesn't exist
 RUN mkdir -p /home/${USER_NAME}/workspace && \
     chown ${USER_NAME}:${USER_NAME} /home/${USER_NAME}/workspace
@@ -356,12 +325,7 @@ elif [ -f /home/${USER_NAME}/.bashrc ]; then \
     chown root:root /etc/skel/.bashrc; \
 fi
 
-# Expose SSH port
+COPY docker/entrypoint.sh /usr/local/bin/dev-container-entrypoint
+VOLUME ["/var/lib/dev-container/ssh"]
 EXPOSE 22
-
-# Start SSH server as the main process
-CMD if [ "${DISTRO_NAME}" = "centos" ]; then \
-    /usr/sbin/sshd -D; \
-else \
-    /usr/sbin/sshd -D; \
-fi
+CMD ["/usr/local/bin/dev-container-entrypoint"]

@@ -30,10 +30,18 @@ A customized development container environment with pre-installed tools, designe
 ### Runtime behavior
 
 - Default runtime priority: `podman` → `docker`
-- Default workspace mount:
-  - Docker: `/home/$(whoami)/workspace`
-  - Podman: `/var/lib/podman/$(whoami)/mounts/workspace`
-- You can override with `WORKSPACE_DIR` or `-p` to select the runtime explicitly
+- Both runtimes default to `workspace/` next to `setup.sh`, regardless of the calling directory. Override the root with `-w DIR` and preview the paths with `-c`.
+
+For example, `./setup.sh -p docker -o ubuntu2404 -m full` uses these paths.
+
+| Host path relative to the project | Container path | Contents |
+|---|---|---|
+| `workspace/homes/dev_ubuntu2404_full_sheen/` | `/home/sheen` | Dotfiles, `.ssh`, `.vscode-server`, Miniconda and caches |
+| `workspace/dev_ubuntu2404_full_sheen/` | `/home/sheen/workspace` | Project code, retaining the previous layout |
+
+On first use the script copies the image's initial home into an empty host directory. Existing files survive container replacement and `-s`. Rebuilding the image leaves a populated home unchanged. Choose another `-w` for a fresh environment. The Docker daemon still stores images, build cache, logs and unmounted paths.
+
+Git and the build context exclude the default `workspace/`. Protect private SSH keys stored there. Before replacing an older container, back up its unmounted home files. Use the previous `-w` root to keep using existing project code.
 
 ### Docker vs Podman
 
@@ -57,10 +65,10 @@ chmod +x setup.sh
 ./setup.sh
 
 # Force Podman explicitly
-CONTAINER_RUNTIME=podman ./setup.sh
+./setup.sh -p podman
 
 # Explicitly use Docker when needed
-CONTAINER_RUNTIME=docker ./setup.sh
+./setup.sh -p docker -a 127.0.0.1 -P 2222
 
 # Or specify OS version and build mode
 ./setup.sh -o ubuntu2404 -m full       # Ubuntu 24.04, full mode
@@ -74,7 +82,7 @@ CONTAINER_RUNTIME=docker ./setup.sh
 The project supports two build modes:
 
 - **full** (default): Includes all development tools
-  - LLVM/Clang toolchain (version 18)
+  - LLVM/Clang toolchain (20 on Ubuntu 24.04, 18 on older Ubuntu versions)
   - ZSH with Oh My Zsh and plugins
   - Miniconda Python distribution
   - Complete development environment
@@ -109,7 +117,18 @@ You can use the following options with `setup.sh`:
 | `-i`   | Show container IP only                      |
 | `-s`   | Stop and remove the container               |
 | `-c`   | Show current configuration                  |
-| `-p RUNTIME` | Select runtime: `docker` or `podman`   |
+| `-w, --workspace-dir DIR` | Root for homes and code, defaults to the project’s `workspace/` |
+| `-a, --ssh-bind-address IP` | Host SSH bind address, default `127.0.0.1` |
+| `-P, --ssh-host-port PORT` | Host SSH port, default `2222`, use `0` for a random port |
+| `--ssh-key FILE` | Mount an OpenSSH public key read-only |
+| `--region auto/global/cn` | Select build source order |
+| `--base-image REF` | Use a specific base, including a private registry or digest |
+| `--snapshot REF` | Commit changes outside mounts to a local image |
+| `--save FILE` / `--load FILE` | Save to a new tar file, or load it and start |
+| `--push REF` / `--pull REF` | Publish an image, or download and start it |
+| `--image REF` | Select the local image for `-r`, `--push` or `--save` |
+| `--privileged` | Opt into privileged mode only for trusted environments |
+| `-p, --container-runtime RUNTIME` | Select runtime: `docker` or `podman`   |
 | `-l`   | List available OS versions                  |
 | `-h`   | Display help message                        |
 
@@ -132,56 +151,41 @@ You can use the following options with `setup.sh`:
 ./setup.sh -s
 ```
 
-### Environment Variables
+### Networking, locale and login
 
-- `HTTP_PROXY` and `HTTPS_PROXY` can be set to configure proxy for build and runtime.
-- `CONTAINER_RUNTIME` can be set to `docker` or `podman` to override auto-detection.
-- `WORKSPACE_DIR` can be set to override the default host workspace mount location.
-- `SSH_BIND_ADDRESS` sets the host bind address for forwarded SSH port (default: `127.0.0.1`).
-- `SSH_HOST_PORT` sets the host forwarded SSH port (default: `2222`, set `0` for random free port).
+The runtime, workspace, SSH bind address and port are CLI options only. Their previous environment variables are ignored. Preview settings with `-c`.
 
-## ⚠️ Note
+- `--region auto` checks the local cache first. For Ubuntu, pulls try Docker Hub, [Google's cache](https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images) and [DaoCloud](https://docs.daocloud.io/tf/community/mirror/) in sequence. Each candidate gets 90 seconds when `timeout` is available. Mirrors may lack some tags. Use `--base-image` to restrict the build to a trusted base matching `-o`.
+- `--region cn` prefers Chinese mirrors. `--region global` skips them. The Dockerfile supports upstream and Tsinghua sources for system packages, LLVM and Miniconda. Some dependencies still require upstream access, including the LLVM signing key and GitHub.
+- `HTTP_PROXY` and `HTTPS_PROXY` apply to build steps. For a timeout at `FROM`, check the [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/). The script leaves host settings untouched.
+- The default is Pacific time in Oregon (OR), USA (`America/Los_Angeles`), with automatic daylight saving adjustments. The `en_US.UTF-8` locale supports Chinese text and filenames. Try `LANG=zh_CN.UTF-8 date` for Chinese output.
+- Images ship without a shared password. Start with `--ssh-key "$HOME/.ssh/id_ed25519.pub"` or set an SSH and sudo password with `docker exec -it dev_ubuntu2404_full_sheen passwd sheen`. Adjust the name to your configuration. Connect with `ssh -p 2222 sheen@127.0.0.1`.
+- Privileged mode is off by default. Use `--privileged` only for trusted images that require it.
 
-> **Default container password is `123456`.**  
-> You can customize the container username, password, image name, and container name by editing the variables at the top of `setup.sh` before building/running the container.
+### Move between machines
 
-> **SSH Access via Jump Host (Bastion Host):**
->
-> For Podman, the recommended SSH pattern is to proxy through the bastion host using the Podman rootless-netns tunnel. The required SSH proxy command is:
->
-> Example SSH config:
->
-> ```ssh-config
-> Host dev-container
->     HostName <container_ip>
->     User sheen
->     Port 2222
->     ProxyCommand cyclab-server
->
-> Host cyclab-server
->     HostName <jump_host_ip>
->     User <your_jump_host_user>
->     Port 22
-> ```
->
-> - Replace `<container_ip>` with the IP address of your container.
-> - Replace `<jump_host_ip>` and `<your_jump_host_user>` with your bastion host details.
-> - After saving, you can connect with:
->
-> ```shell
-> ssh dev-container
-> ```
->
-> Docker still works with a normal direct or `ProxyJump` approach when required, but Podman is the default recommended method in this project.
+Build once on the source machine. Replace the registry with your private repository and authenticate on both machines as needed. See [migration examples](docs/EXAMPLES.md#migration) for snapshots and offline transfers.
+
+```bash
+./setup.sh -p docker -o ubuntu2404 -m full -w /data/us
+docker login registry.example.com
+./setup.sh -p docker -o ubuntu2404 --push registry.example.com/team/dev:24.04-v1
+```
+
+On the new machine, clone this project and run the following. Image labels provide the OS and build mode automatically.
+
+```bash
+docker login registry.example.com
+./setup.sh -p docker --pull registry.example.com/team/dev:24.04-v1 -w /data/sg --ssh-key "$HOME/.ssh/id_ed25519.pub"
+```
+
+Project code lives under `/data/sg/dev_ubuntu2404_full_sheen`, and the home under `/data/sg/homes/dev_ubuntu2404_full_sheen`. Publishing uses the built image by default. Use `--snapshot` for later changes outside mounts, such as tools in `/opt`. Sync both mounted directories separately, including any Conda environments you added in the home. Check for credentials before sharing and restore only trusted images for a compatible CPU.
 
 ---
 
 ## 🏗️ Container Details
 
 - **Default container user:** `sheen`
-- **Default password:** `123456`
-- **Workspace mount:** Host's `~/workspace/dev_<os_version>_<mode>_<username>` is mounted to `/home/sheen/workspace` in the container
-  - Example: `~/workspace/dev_ubuntu2204_full_sheen` for Ubuntu 22.04 in full mode
 - **Container naming:** Containers are named based on OS version and build mode
   - Format: `dev_<os_version>_<mode>_<username>`
   - Example: `dev_ubuntu2204_full_sheen`
@@ -271,7 +275,7 @@ cd scripts
 | Feature | Full Mode | Minimal Mode |
 |---------|-----------|--------------|
 | Shell | ZSH with Oh My Zsh | Bash |
-| LLVM/Clang | ✅ Version 18 | ❌ |
+| LLVM/Clang | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
 | Python Distribution | Miniconda | System Python 3 |
 | Development Tools | Complete set | Essential only (gcc, git, cmake) |
 | Image Size | Larger (~2-3GB) | Smaller (~800MB-1GB) |
@@ -287,7 +291,7 @@ The full mode container includes:
 - **Helper Functions:** Manual installation commands available
 
 #### Development Tools
-- **LLVM/Clang:** Complete toolchain (version 18) with clangd, lld, lldb
+- **LLVM/Clang:** Complete toolchain (20 on Ubuntu 24.04, 18 on older Ubuntu versions) with clangd, lld, lldb
 - **Python:** Miniconda distribution with conda package manager
 - **Build Tools:** gcc, cmake, ninja, make, autotools
 - **Additional Tools:** ripgrep, tmux, jq, and more

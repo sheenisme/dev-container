@@ -1,0 +1,4 @@
+*
+!Dockerfile
+!docker/*.sh
+!scripts/set_proxy.sh

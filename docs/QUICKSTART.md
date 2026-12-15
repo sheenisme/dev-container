@@ -30,7 +30,7 @@ chmod +x setup.sh
 
 **Ubuntu 24.04, Full Mode**
 ```bash
-./setup.sh -o ubuntu2404 -m full
+./setup.sh -o ubuntu2404 -m full -p docker -P 2222
 ```
 
 **Ubuntu 22.04, Minimal Mode (Faster)**
@@ -45,19 +45,20 @@ chmod +x setup.sh
 
 #### 3. Connect via SSH
 ```bash
-# The script will show you the IP and SSH command
-# Example output:
-# Container IP: 172.17.0.2
-# SSH command: ssh sheen@172.17.0.2
-# Default password: 123456
+# Set a password on the default container or start with --ssh-key FILE.
+# For Docker replace podman with docker.
+podman exec -it dev_ubuntu2204_full_sheen passwd sheen
+ssh -p 2222 sheen@127.0.0.1
 ```
+
+Both the user home and project code persist under the repository’s `workspace/`. Use `./setup.sh -c` to preview both mounts.
 
 ### What's the Difference?
 
 | Feature | Full Mode | Minimal Mode |
 |---------|-----------|--------------|
 | **Shell** | ZSH + Oh My Zsh | Bash |
-| **LLVM/Clang** | ✅ v18 | ❌ |
+| **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
 | **Python** | Miniconda | System Python3 |
 | **Build Time** | ~10-15 min | ~5-8 min |
 | **Image Size** | ~2-3 GB | ~800 MB |
@@ -115,7 +116,7 @@ chmod +x setup.sh
 
 **Ubuntu 24.04，完整模式**
 ```bash
-./setup.sh -o ubuntu2404 -m full
+./setup.sh -o ubuntu2404 -m full -p docker -P 2222
 ```
 
 **Ubuntu 22.04，精简模式（更快）**
@@ -130,19 +131,20 @@ chmod +x setup.sh
 
 #### 3. 通过 SSH 连接
 ```bash
-# 脚本会显示 IP 和 SSH 命令
-# 示例输出：
-# Container IP: 172.17.0.2
-# SSH command: ssh sheen@172.17.0.2
-# 默认密码：123456
+# 为默认容器设置密码，或在启动时传入 --ssh-key 公钥文件路径。
+# 使用 Docker 时将 podman 换为 docker。
+podman exec -it dev_ubuntu2204_full_sheen passwd sheen
+ssh -p 2222 sheen@127.0.0.1
 ```
+
+主目录和项目代码都会保存在仓库内的 `workspace/`。运行 `./setup.sh -c` 可查看两个挂载路径。
 
 ### 有什么区别？
 
 | 功能 | 完整模式 | 精简模式 |
 |------|----------|----------|
 | **Shell** | ZSH + Oh My Zsh | Bash |
-| **LLVM/Clang** | ✅ v18 版本 | ❌ |
+| **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 版本 | ❌ |
 | **Python** | Miniconda | 系统 Python3 |
 | **构建时间** | ~10-15 分钟 | ~5-8 分钟 |
 | **镜像大小** | ~2-3 GB | ~800 MB |

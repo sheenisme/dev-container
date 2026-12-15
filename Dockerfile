@@ -101,7 +101,7 @@ setopt appendhistory\n\
 ' > /home/${USER_NAME}/.zshrc_basic && \
     set +e && \
     sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended; zsh_exit=$?; \
-    if [ $zsh_exit -eq 0 ]; then \
+    if [ $zsh_exit -eq 0 ] && [ -s ~/.oh-my-zsh/oh-my-zsh.sh ] && [ -s ~/.zshrc ]; then \
       echo "Oh My Zsh installed successfully"; \
       git clone --depth=1 https://github.com/zsh-users/zsh-autosuggestions ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/zsh-autosuggestions || true; \
       git clone --depth=1 https://github.com/zsh-users/zsh-syntax-highlighting.git ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting || true; \
@@ -120,20 +120,8 @@ setopt appendhistory\n\
 fi
 
 # Install Miniconda (only in full mode)
-RUN if [ "${BUILD_MODE}" = "full" ]; then \
-    global=https://repo.anaconda.com/miniconda; cn=https://mirrors.tuna.tsinghua.edu.cn/anaconda/miniconda; \
-    case "$SOURCE_REGION" in cn) sources="$cn $global";; global) sources="$global";; *) sources="$global $cn";; esac; \
-    for source in $sources; do \
-        if curl -fsSL --retry 2 --connect-timeout 15 "$source/Miniconda3-latest-Linux-$(uname -m).sh" -o miniconda.sh && \
-            bash miniconda.sh -b -p "$HOME/miniconda3"; then \
-            echo 'export PATH="$HOME/miniconda3/bin:$PATH"' >> ~/.zshrc; \
-            "$HOME/miniconda3/bin/conda" init zsh || true; \
-            break; \
-        fi; \
-    done; \
-    rm -f miniconda.sh; \
-    test -x "$HOME/miniconda3/bin/conda" || echo "Warning: Miniconda installation failed" >&2; \
-fi
+COPY scripts/container/install-conda.sh /usr/local/bin/install-conda
+RUN if [ "$BUILD_MODE" = full ]; then install-conda; fi
 
 # Add terminal customizations (only in full mode with zsh)
 RUN if [ "${BUILD_MODE}" = "full" ] && command -v zsh >/dev/null 2>&1 && [ -f ~/.zshrc ]; then \

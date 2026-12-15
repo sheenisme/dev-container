@@ -92,6 +92,9 @@ start_project_docker() (
         if [[ $network_fs == true ]]; then driver=fuse-overlayfs; fi
     fi
     # Use dockerd's own managed containerd and keep all persistent layers under data-root.
+    # Register an installed NVIDIA runtime only in this private daemon.
+    local nvidia_runtime
+    nvidia_runtime=$(command -v nvidia-container-runtime || true)
     printf '%s\n' '{"features":{"containerd-snapshotter":false}}' > "$run_dir/daemon.json"
     local -a args=(
         --config-file="$run_dir/daemon.json" --data-root="$data_root"
@@ -99,6 +102,7 @@ start_project_docker() (
         --host="unix://$docker_socket" --group=root
         --bridge=none --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false
     )
+    if [[ -n $nvidia_runtime ]]; then args+=("--add-runtime=nvidia=$nvidia_runtime"); fi
     while :; do
         if [[ $driver == fuse-overlayfs ]] && ! fuse_available; then
             if [[ $storage_driver != auto || -n $existing ]]; then
@@ -175,6 +179,7 @@ prepare_runtime() {
     private_directory "$run_dir"
     private_directory "$runtime_dir/tmp"
     [[ ! -L $data_root ]] || die "Unexpected symlink at $data_root"
+    claim_cache_scope
     export TMPDIR="$runtime_dir/tmp"
     export XDG_CACHE_HOME="$runtime_dir/cache"
     unset DOCKER_CONTEXT DOCKER_HOST DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH BUILDX_BUILDER BUILDKIT_HOST

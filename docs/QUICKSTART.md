@@ -61,7 +61,7 @@ Both the user home and project code persist under the repository’s `workspace/
 | **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
 | **Python** | Miniconda | System Python3 |
 | **Build Time** | ~10-15 min | ~5-8 min |
-| **Image Size** | ~2-3 GB | ~800 MB |
+| **Image Size** | ~3–6 GB | ~1.5–3 GB |
 | **Use Case** | Full development | Quick dev/CI |
 
 ### Common Commands
@@ -147,7 +147,7 @@ ssh -p 2222 sheen@127.0.0.1
 | **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 版本 | ❌ |
 | **Python** | Miniconda | 系统 Python3 |
 | **构建时间** | ~10-15 分钟 | ~5-8 分钟 |
-| **镜像大小** | ~2-3 GB | ~800 MB |
+| **镜像大小** | ~3–6 GB | ~1.5–3 GB |
 | **使用场景** | 完整开发 | 快速开发/CI |
 
 ### 常用命令
@@ -203,6 +203,6 @@ export HTTPS_PROXY="http://proxy:8080"
 ---
 
 For detailed documentation, see:
-- [README.md](README.md) - Full documentation
+- [README.md](../README.md) - Full documentation
 - [EXAMPLES.md](EXAMPLES.md) - More examples
-- [README.zh-CN.md](README.zh-CN.md) - 完整中文文档
+- [README.zh-CN.md](../README.zh-CN.md) - 完整中文文档

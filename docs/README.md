@@ -33,10 +33,14 @@ dev-container/
 ├── Dockerfile                   # Container image configuration
 ├── setup.sh                     # Setup script
 ├── scripts/
+│   ├── environments.sh          # Container ownership and rollback
+│   ├── storage.sh               # Project cache and disk usage
+│   ├── gpu.sh                   # NVIDIA selection
 │   ├── runtime.sh               # Host runtime and storage management
 │   ├── set_proxy.sh             # User proxy helper
 │   └── container/               # Shared by Docker and Podman
 │       ├── configure-sources.sh
+│       ├── install-conda.sh
 │       ├── centos-packages.sh
 │       ├── ubuntu-packages.sh
 │       └── entrypoint.sh

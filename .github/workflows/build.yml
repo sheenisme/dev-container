@@ -83,7 +83,8 @@ jobs:
       run: |
         test -x setup.sh
         test -f scripts/set_proxy.sh
-        for script in scripts/container/{configure-sources,ubuntu-packages,centos-packages,entrypoint}.sh; do
+        test "$(./setup.sh --version)" = "V$(cat VERSION)"
+        for script in scripts/container/*.sh; do
           test -x "$script"
           bash -n "$script"
         done
@@ -111,10 +112,8 @@ jobs:
         
     - name: Test setup options and migration commands
       run: |
-        bash tests/setup.sh
-        bash tests/docker-storage.sh
-        bash tests/ubuntu-packages.sh
-        bash tests/centos-packages.sh
+        for script in setup.sh scripts/*.sh tests/*.sh tests/*.bash; do bash -n "$script"; done
+        for suite in tests/*.sh; do bash "$suite"; done
 
     - name: Check isolated Docker startup without building an image
       if: github.event_name == 'push' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
@@ -210,12 +209,9 @@ jobs:
         
         echo "Testing container functionality..."
         
-        # Test if SSH service is running
-        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" systemctl status ssh || ./setup.sh -p podman --engine exec "$CONTAINER_NAME" service ssh status || ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ps aux | grep sshd
+        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" grep -qx sshd /proc/1/comm
+        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" /usr/sbin/visudo -c
 
-        # Test SSH port is listening
-        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" netstat -tlnp | grep :22 || ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ss -tlnp | grep :22
-        
     - name: Test user environment
       id: test_user_env
       if: steps.build_and_run.outputs.container_name != ''
@@ -233,7 +229,7 @@ jobs:
 
         # Test workspace directory mount
         echo "Testing workspace mount:"
-        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1 || echo "Workspace mount issue detected" >> logs/workspace_mount.log
+        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1
         cat logs/workspace_mount.log
 
         # Create container info and logs early for debugging
@@ -267,131 +263,35 @@ jobs:
         grep -Fx persisted "$GITHUB_WORKSPACE/workspace/homes/$CONTAINER_NAME/.vscode-server/state"
         grep -Fx 中文测试 "$GITHUB_WORKSPACE/workspace/$CONTAINER_NAME/中文.txt"
 
-        # Test shell based on build mode
-        if [ "$BUILD_MODE" = "full" ]; then
-          echo "Testing ZSH setup (full mode):"
-          {
-            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which zsh || echo "ZSH binary not found"
-            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" bash -c 'echo $SHELL' || echo "Failed to check default shell"
-            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c 'echo "ZSH works"' || echo "ZSH execution failed"
-            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" test -f /home/sheen/.zshrc && echo "ZSH config exists" || echo "ZSH config not found"
-          } > logs/shell_test.log 2>&1
-          cat logs/shell_test.log
-          
-          # Exit with error if ZSH test fails in full mode
-          if ! grep -q "ZSH works" logs/shell_test.log; then
-            echo "::error::ZSH functionality test failed in full mode. See detailed logs for more information."
-            echo "FAILED=true" >> $GITHUB_ENV
-            exit 1
-          fi
-        else
-          echo "Testing Bash setup (minimal mode):"
-          {
-            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which bash || echo "Bash binary not found"
-            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" bash -c 'echo "Bash works"' || echo "Bash execution failed"
-            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which zsh && echo "WARNING: ZSH found in minimal mode" || echo "ZSH correctly not installed"
-          } > logs/shell_test.log 2>&1
-          cat logs/shell_test.log
-          
-          # Exit with error if Bash test fails in minimal mode
-          if ! grep -q "Bash works" logs/shell_test.log; then
-            echo "::error::Bash functionality test failed in minimal mode. See detailed logs for more information."
-            echo "FAILED=true" >> $GITHUB_ENV
-            exit 1
-          fi
-        fi
-      
-    - name: Test installed development tools
+    - name: Compile and run programs and check shell, sudo group and Conda
       id: test_dev_tools
-      if: steps.build_and_run.outputs.container_name != '' && success()
       run: |
-        CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        BUILD_MODE="${{ matrix.build_mode }}"
-        
-        # Test basic tools (available in all modes)
-        echo "Testing development tools:"
-        {
-          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which gcc || echo "gcc not found"
-          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which python3 || echo "python3 not found"
-          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which git || echo "git not found"
-          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which cmake || echo "cmake not found"
-        } > logs/dev_tools.log 2>&1
-        cat logs/dev_tools.log
-        
-        # Test for LLVM/Clang (only in full mode)
-        if [ "$BUILD_MODE" = "full" ]; then
-          echo "Testing LLVM/Clang installation (full mode):"
-          {
-            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which clang || echo "clang not found in full mode"
-            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" clang --version || echo "clang version check failed"
-          } > logs/llvm.log 2>&1
-          cat logs/llvm.log
-        else
-          echo "Testing LLVM/Clang absence (minimal mode):"
-          {
-            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which clang && echo "WARNING: clang found in minimal mode" || echo "clang correctly not installed"
-          } > logs/llvm.log 2>&1
-          cat logs/llvm.log
-        fi
-        
-        # Test for conda (only in full mode)
-        if [ "$BUILD_MODE" = "full" ]; then
-          echo "Testing conda installation (full mode):"
-          ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" bash -c '[ -d "$HOME/miniconda3" ] && echo "Miniconda directory exists" || echo "Miniconda not installed"' > logs/conda.log 2>&1
-        else
-          echo "Skipping conda test (minimal mode)"
-          echo "Conda not expected in minimal mode" > logs/conda.log
-        fi
-        cat logs/conda.log
-        
-    - name: Test helper functions and fallback configuration
-      id: test_helpers
-      if: steps.build_and_run.outputs.container_name != '' && success()
-      run: |
-        CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        BUILD_MODE="${{ matrix.build_mode }}"
-        
-        # Only test helper functions in full mode with ZSH
-        if [ "$BUILD_MODE" = "full" ]; then
-          # Check if zsh helper functions are defined
-          echo "Testing helper functions:"
-          {
-            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_omz' || echo "Helper install_omz not defined, but continuing"
-            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_zsh_plugins' || echo "Helper install_zsh_plugins not defined, but continuing"
-          } > logs/helper_functions.log 2>&1
-          cat logs/helper_functions.log
-          
-          # Check if Oh My Zsh is installed
-          echo "Checking Oh My Zsh installation:"
-          ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c '[ -d "$HOME/.oh-my-zsh" ] && echo "Oh My Zsh installed" || echo "Oh My Zsh not installed (using fallback)"' > logs/omz.log 2>&1
-          cat logs/omz.log
-        else
-          echo "Skipping helper function tests (minimal mode - no ZSH)"
-          echo "Helper functions not expected in minimal mode" > logs/helper_functions.log
-          echo "Oh My Zsh not expected in minimal mode" > logs/omz.log
-        fi
-        
-    - name: Run security checks
-      id: security_checks
-      if: steps.build_and_run.outputs.container_name != '' && success()
-      run: |
-        CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        
-        # Check for common security issues
-        echo "Running security checks..."
-        
-        {
-          # Check SSH directory permissions
-          echo "SSH directory permissions:"
-          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/
-          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/authorized_keys || echo "authorized_keys not found or not accessible"
+        set -o pipefail
+        ./setup.sh -p podman --engine exec -i -u sheen "${{ steps.build_and_run.outputs.container_name }}" \
+          bash -s -- "${{ matrix.build_mode }}" < tests/container-check.bash 2>&1 | tee logs/dev_tools.log
 
-          # Check sudo access
-          echo "Sudo access check:"
-          ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" sudo -l || echo "Sudo verification failed but continuing"
-        } > logs/security.log 2>&1
-        cat logs/security.log
-        
+    - name: Verify environment isolation, replacement and image transfer
+      if: matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
+      run: |
+        set -eu
+        name="${{ steps.build_and_run.outputs.container_name }}"
+        envctl() { ./setup.sh -p podman -o ubuntu2404 -m minimal -P 0 "$@"; }
+        if envctl -w "$RUNNER_TEMP/wrong-workspace" -s; then exit 1; fi
+        envctl --list-envs | grep -F "$name"
+        envctl --replace --ssh-key "$RUNNER_TEMP/dev-container-key.pub" -r
+        envctl --engine exec -u sheen "$name" grep -Fx persisted /home/sheen/.vscode-server/state
+        envctl --engine exec "$name" touch /opt/snapshot-test
+        envctl --snapshot localhost/check:ci
+        envctl --image localhost/check:ci --save "$RUNNER_TEMP/env.tar"
+        envctl --name restored --load "$RUNNER_TEMP/env.tar"
+        envctl --engine exec restored test -f /opt/snapshot-test
+        envctl --engine exec restored test ! -e /home/sheen/.vscode-server/state
+        envctl --name restored --halt
+        envctl --name restored --start
+        envctl --name restored -s
+        envctl --disk-usage
+        envctl --clean-cache --dry-run
+
     - name: Collect all logs
       if: always()
       run: |
@@ -427,8 +327,6 @@ jobs:
           echo "- Build container: ${{ steps.build_and_run.outcome }}" >> logs/combined.log
           echo "- User environment: ${{ steps.test_user_env.outcome || 'Not run' }}" >> logs/combined.log
           echo "- Development tools: ${{ steps.test_dev_tools.outcome || 'Not run' }}" >> logs/combined.log
-          echo "- Helper functions: ${{ steps.test_helpers.outcome || 'Not run' }}" >> logs/combined.log
-          echo "- Security checks: ${{ steps.security_checks.outcome || 'Not run' }}" >> logs/combined.log
         fi
         
         # List of any log files
@@ -485,8 +383,8 @@ jobs:
         # Verify cleanup
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
         if ./setup.sh -p podman --engine ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
-          echo "Warning: Container wasn't removed by setup.sh, removing manually"
-          ./setup.sh -p podman --engine rm -f "$CONTAINER_NAME" || true
+          echo "::error::Container cleanup incomplete"
+          exit 1
         fi
         
     - name: Show final disk usage

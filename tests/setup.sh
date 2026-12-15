@@ -6,6 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export HOME=$tmp PATH=$tmp:$PATH TRACE=$tmp/trace
 export CONTAINER_RUNTIME=invalid WORKSPACE_DIR=/ignored SSH_HOST_PORT=9 SSH_BIND_ADDRESS=0.0.0.0
+export NEW_ID=$(printf '%064d' 1) OLD_ID=$(printf '%064d' 2)
 unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
 cat > "$tmp/docker" <<'RUNTIME'
 #!/bin/bash
@@ -29,17 +30,43 @@ case "$1" in
             exit 1
         fi ;;
     pull) [[ $2 == "${SUCCESS:-m.daocloud.io/docker.io/library/ubuntu:24.04}" ]] ;;
-    create) echo seed-container ;;
+    info) if [[ ${NVIDIA:-} == yes ]]; then echo '{"nvidia":{}}'; fi ;;
+    create)
+        if [[ $2 != --cap-add=* ]]; then echo seed-container; exit; fi
+        for arg in "$@"; do
+            case $arg in
+                devcontainer.project=*) project=${arg#*=} ;;
+                devcontainer.owner=*) owner=${arg#*=} ;;
+                devcontainer.workspace=*) workspace=${arg#*=} ;;
+                --name=*) name=${arg#*=} ;;
+            esac
+        done
+        [[ ${FAIL_CREATE:-} != 1 ]] || exit 1
+        echo "$project $owner $workspace $name" > "$HOME/identity"
+        echo "$NEW_ID $name" > "$HOME/candidate"
+        echo "$NEW_ID" ;;
+    container) cat "$HOME/identity" ;;
+    start) [[ ${FAIL_START:-} != 2 || $2 != "$NEW_ID" ]] ;;
+    rm) if [[ $3 == "$NEW_ID" ]]; then rm -f "$HOME/candidate"; fi ;;
     cp)
         echo default > "$3/.bashrc"
         [[ ${FAIL_COPY:-} != 1 ]] || exit 1
         mkdir "$3/.ssh" "$3/miniconda3"
         touch "$3/.ssh/authorized_keys" ;;
-    ps) if [[ $2 == --format ]]; then echo dev_ubuntu2404_full_sheen; fi ;;
+    ps)
+        if [[ -f $HOME/candidate ]]; then
+            cat "$HOME/candidate"
+            rm -f "$HOME/candidate"
+        elif [[ -n ${EXISTING:-} ]]; then
+            echo "$OLD_ID $EXISTING"
+        fi ;;
     port) echo '127.0.0.1:33222' ;;
     exec) [[ ${FAIL_START:-} != 1 ]] ;;
     logs) echo "entrypoint failed" ;;
-    inspect) echo 10.0.0.1 ;;
+    inspect)
+        if [[ $3 == *State.Running* ]]; then
+            if [[ ${FAIL_START:-} == 1 || ${STOPPED:-} == 1 ]]; then echo false; else echo true; fi
+        else echo 10.0.0.1; fi ;;
     save) echo archive; [[ ${FAIL_SAVE:-} != 1 ]] ;;
     load) echo "Loaded image: localhost/snapshot:v1" ;;
 esac
@@ -111,14 +138,14 @@ mkdir "$home/.vscode-server"
 echo keep > "$home/.vscode-server/state"
 : > "$TRACE"
 system_setup -p docker -o ubuntu2404 -w "$tmp/one dir" -r > /dev/null
-absent 'docker create'
+absent 'docker create dev_'
 absent 'docker cp'
 grep -qx edited "$home/.bashrc"
 grep -qx keep "$home/.vscode-server/state"
 : > "$TRACE"
 FAIL_COPY=1 reject -p docker -o ubuntu2404 -w "$tmp/incomplete" -r
 has 'docker rm -v seed-container'
-absent 'docker run'
+absent 'docker create --cap-add'
 [[ -z $(ls -A "$tmp/incomplete/homes") ]]
 : > "$TRACE"
 CACHE=mirror.gcr.io/library/ubuntu:24.04 system_setup -p podman -o ubuntu2404 -w "$tmp/two" --region global > /dev/null
@@ -136,7 +163,7 @@ has 'pull private/library/missing'
 absent 'docker build'
 absent 'daocloud'
 : > "$TRACE"
-system_setup -p docker -o ubuntu2404 --snapshot localhost/snapshot:v1 2>/dev/null
+EXISTING=dev_ubuntu2404_full_sheen system_setup -p docker -w "$tmp/two" -o ubuntu2404 --snapshot localhost/snapshot:v1 2>/dev/null
 system_setup -p docker --image localhost/snapshot:v1 --save "$tmp/env.tar" > /dev/null
 reject -p docker --save "$tmp/env.tar"
 FAIL_SAVE=1 reject -p docker --save "$tmp/partial.tar"
@@ -146,7 +173,7 @@ grep -qx archive "$tmp/env.tar"
 system_setup -p docker --load "$tmp/env.tar" -w "$tmp/three" > /dev/null
 system_setup -p docker --image localhost/snapshot:v1 --push registry.example.com/team/dev:v1
 SUCCESS=registry.example.com/team/dev:v1 system_setup -p docker -w "$tmp/four" -P 2300 --pull registry.example.com/team/dev:v1 >/dev/null
-has 'docker commit dev_ubuntu2404_full_sheen localhost/snapshot:v1'
+has "docker commit $OLD_ID localhost/snapshot:v1"
 has 'docker save localhost/snapshot:v1'
 has "$tmp/three/dev_ubuntu2404_full_sheen:/home/sheen/workspace"
 has "$tmp/three/homes/dev_ubuntu2404_full_sheen:/home/sheen"
@@ -160,7 +187,7 @@ absent '--privileged'
 : > "$TRACE"
 reject -p docker -o ubuntu2204 --load "$tmp/env.tar"
 reject -p docker --pull registry.example.com/team/unreachable:v1
-absent 'docker run'
+absent 'docker create --cap-add'
 : > "$TRACE"
 echo 'ssh-ed25519 AAAAexample' > "$tmp/key.pub"
 system_setup -p podman --image localhost/snapshot:v1 -r -w "$tmp/five" -a ::1 -P 0 --ssh-key "$tmp/key.pub" > /dev/null
@@ -174,7 +201,60 @@ has "$tmp/five/homes/dev_ubuntu2404_full_sheen:/home/sheen"
 : > "$TRACE"
 if FAIL_START=1 system_setup -p podman -o ubuntu2404 -w "$tmp/five" -r > "$tmp/start" 2>&1; then exit 1; fi
 grep -qx 'entrypoint failed' "$tmp/start"
-has 'podman logs --tail 50 dev_ubuntu2404_full_sheen'
+has "podman logs --tail 50 $NEW_ID"
+
+# Only the verified full ID may be stopped, renamed or removed, even in CI.
+: > "$TRACE"
+export EXISTING=dev_ubuntu2404_full_sheen
+managed=(-p docker -o ubuntu2404 -w "$tmp/five")
+CI=true reject "${managed[@]}" -r </dev/null
+CI=true reject -p docker -o ubuntu2404 -w "$tmp/not-mine" --replace -r
+reject -p docker -o ubuntu2404 -w "$tmp/not-mine" -s
+absent 'docker stop'
+absent 'docker rm'
+absent 'docker rename'
+FAIL_CREATE=1 reject "${managed[@]}" --replace -r
+has "docker stop $OLD_ID"
+has "docker rename $OLD_ID $EXISTING.rollback-"
+has "docker rename $OLD_ID $EXISTING"
+has "docker start $OLD_ID"
+absent "docker rm -v $OLD_ID"
+: > "$TRACE"
+FAIL_START=2 reject "${managed[@]}" --replace -r
+has "docker rm -fv $NEW_ID"
+has "docker start $OLD_ID"
+: > "$TRACE"
+STOPPED=1 FAIL_START=2 reject "${managed[@]}" --replace -r
+absent "docker start $OLD_ID"
+: > "$TRACE"
+system_setup "${managed[@]}" --replace -r >/dev/null
+has "docker rm -v $OLD_ID"
+absent "docker start $OLD_ID"
+system_setup "${managed[@]}" --halt >/dev/null
+system_setup "${managed[@]}" --restart >/dev/null
+system_setup "${managed[@]}" -s >/dev/null
+has "docker restart $OLD_ID"
+has "docker rm -fv $OLD_ID"
+unset EXISTING
+reject -p docker --name '../foo' -c
+reject -p docker --name homes -c
+reject -p docker --gpu 0,x -c
+reject -p docker --gpu all -w "$tmp/gpu" -r
+: > "$TRACE"
+NVIDIA=yes system_setup -p docker --gpu 0,2 --name gpu-train -w "$tmp/exp" -r >/dev/null
+has '--name=gpu-train'
+has '-p 127.0.0.1::22'
+has '--gpus "device=0,2"'
+has "$tmp/exp/homes/gpu-train:/home/sheen"
+system_setup -p docker --list-envs >/dev/null
+has '--filter label=devcontainer.owner=1042'
+printf '#!/bin/bash\necho nvidia.com/gpu=1\necho nvidia.com/gpu=all\n' > "$tmp/nvidia-ctk"
+chmod +x "$tmp/nvidia-ctk"
+system_setup -p podman --gpu 1 -w "$tmp/cdi" -r >/dev/null
+has '--device nvidia.com/gpu=1'
+reject -p podman --gpu 3 -w "$tmp/cdi" -r
+reject -p docker --clean-cache
+reject -p podman --dry-run
 # Check the default Podman path without a service, system storage or a remote connection.
 export XDG_RUNTIME_DIR="$tmp/run" CONTAINER_HOST="ssh://unused"
 : > "$TRACE"
@@ -182,7 +262,13 @@ export XDG_RUNTIME_DIR="$tmp/run" CONTAINER_HOST="ssh://unused"
 has "podman --remote=false --root $tmp/storage/podman-"
 has "--runroot $tmp/run/dev-container-"
 has "--tmpdir $tmp/run/dev-container-"
-has " run -d"
+has " create --cap-add"
+./setup.sh -p podman --storage-dir "$tmp/storage" --clean-cache --dry-run >/dev/null
+absent 'image prune'
+./setup.sh -p podman --storage-dir "$tmp/storage" --clean-cache >/dev/null
+has 'image prune --force --filter label=devcontainer.project='
+absent 'system prune'
+absent 'volume prune'
 if grep '^podman ' "$TRACE" | grep -v ' --remote=false --root '; then exit 1; fi
 : > "$TRACE"
 if WRONG_ROOT=/var/lib/containers ./setup.sh -p podman --storage-dir "$tmp/storage" --engine ps >/dev/null 2>&1; then exit 1; fi
@@ -200,6 +286,8 @@ has 'Docker storage driver preference: vfs'
 : > "$TRACE"
 (
     source scripts/runtime.sh
+    source scripts/storage.sh
+    project_id=test
     die() { echo "$*" >&2; exit 1; }
     export DOCKER_CONTEXT=shared DOCKER_HOST=unix:///run/docker.sock
     storage=project

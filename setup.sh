@@ -8,6 +8,14 @@
 set -e
 project_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 source "$project_dir/scripts/runtime.sh"
+source "$project_dir/scripts/environments.sh"
+source "$project_dir/scripts/gpu.sh"
+source "$project_dir/scripts/storage.sh"
+version=$(cat "$project_dir/VERSION")
+env_name=""
+replace=false
+dry_run=false
+gpu=none
 
 # Operating System Configuration
 declare -A OS_CONFIGS=(
@@ -59,6 +67,9 @@ Options:
   -m, --mode MODE          minimal or full (default)
   -p, --container-runtime RUNTIME
                            docker or podman (prefer podman when installed)
+      --name NAME          Environment name, with separate home, code and image tag
+      --replace            Replace an owned container without prompting, with rollback
+      --gpu SELECTOR       none (default), auto, all or comma-separated NVIDIA indices
   -w, --workspace-dir DIR  Host root for homes and code (default: $project_dir/workspace)
       --storage MODE       project (default) or system (use existing service)
       --storage-dir DIR    Private project storage base (default: $project_dir/.runtime)
@@ -87,6 +98,14 @@ Actions (choose one):
       --pull REF           Download a trusted image and run it
       --engine CMD [ARGS]  Run a runtime command against the selected storage
       --daemon-stop        Stop only the idle project Docker daemon
+      --list-envs          List containers owned by this project, user and workspace
+      --list-images        List images built by this project
+      --start | --halt     Start or stop without removing the environment
+      --restart            Restart the selected container
+      --shell | --logs     Open a user shell or show container logs
+      --disk-usage         Runtime disk usage, free space, inodes, home and code
+      --clean-cache        Clean unused project cache older than 24h (add --dry-run to preview)
+      --version            Print the release version
   -l, --list               List supported operating systems
   -h, --help               Show this help
 
@@ -134,6 +153,7 @@ show_config() {
     echo "  SSH host port: $ssh_host_port"
     echo "  Image name: $image_name"
     echo "  Container name: $container_name"
+    echo "  NVIDIA GPUs: $gpu"
     echo "  Container user: $container_user_name"
     if [[ -n $http_proxy ]]; then echo "  HTTP proxy configured"; fi
     if [[ -n $https_proxy ]]; then echo "  HTTPS proxy configured"; fi
@@ -167,9 +187,7 @@ initialize_home() (
 )
 
 ensure_workspace() {
-    container_home_dir="$workspace_dir/homes/$container_name"
-    # Preserve the previous code path across upgrades and changes of -w.
-    container_workspace_dir="$workspace_dir/$container_name"
+    [[ ! -L $workspace_dir/homes && ! -L $container_workspace_dir ]] || die "Refusing symlinked workspace directories"
     mkdir -p -- "$workspace_dir"
     mkdir -p -m 700 -- "$workspace_dir/homes"
     [[ ! -L $container_home_dir ]] || die "Refusing a symlink as the container home: $container_home_dir"
@@ -232,6 +250,9 @@ build_image() {
         --build-arg "BUILD_MODE=${build_mode}"
         --build-arg "USER_NAME=${container_user_name}"
         --build-arg "SOURCE_REGION=$region"
+        --label "devcontainer.project=$project_id"
+        --label "devcontainer.owner=$host_user_id"
+        --label "devcontainer.version=$version"
         --label "devcontainer.os=$os_version"
         --label "devcontainer.mode=$build_mode"
         -t "$image_name"
@@ -261,27 +282,19 @@ build_image() {
 
 # Function to run Docker container
 run_container() {
-    local replace_existing=false
+    local current_id label
     "${engine[@]}" image inspect "$image_name" >/dev/null || die "Missing local image: $image_name"
     if [ -n "$ssh_key" ]; then
         [[ -f $ssh_key && -r $ssh_key ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$ssh_key" ||
             die "--ssh-key requires an OpenSSH public key file"
         ssh_key=$(realpath -- "$ssh_key")
     fi
-    # Check if container with the same name already exists
-    if "${engine[@]}" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
-        warn "Container '$container_name' already exists."
-        
-        if [[ ${CI:-} != true ]]; then
-            warn "Back up any unmounted data, including the home of containers created by older versions."
-            read -p "Remove it and create a new one? (y/n): " -n 1 -r
-            echo
-            if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-                warn "Exiting without creating a new container."
-                exit 0
-            fi
-        fi
-        replace_existing=true
+    lookup_container
+    if [[ -n $current_id && $replace != true ]]; then
+        [[ -t 0 ]] || die "Environment exists. Use --replace to replace it or --name for a new one."
+        warn "Back up unmounted changes before replacement."
+        read -r -p "Replace $container_name? (y/N) "
+        [[ $REPLY =~ ^[Yy]$ ]] || exit 0
     fi
 
     # Finish initialization before removing a previous container.
@@ -305,7 +318,9 @@ run_container() {
         user_args=(--userns=keep-id:uid=1000,gid=1000 --user 0:0)
     fi
     run_args=(
-        -d --cap-add=SYS_PTRACE
+        --cap-add=SYS_PTRACE
+        --label "devcontainer.environment=$container_name"
+        --label "devcontainer.version=$version"
         --name="$container_name"
         --hostname="$container_name"
         "${user_args[@]}" -e "HOST_PERMS=$perms"
@@ -348,62 +363,21 @@ PYPORT
         run_args+=(-v "$ssh_key:/run/dev-container.pub:ro")
     fi
 
-    # Add GPU support if the runtime can expose it
-    if [ "$container_runtime" = "docker" ]; then
-        if "${engine[@]}" info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
-            run_args+=(--runtime=nvidia --gpus all)
-            log "GPU support enabled"
-        fi
-    elif [ "$container_runtime" = "podman" ] && command -v nvidia-smi >/dev/null 2>&1; then
-        run_args+=(--device nvidia.com/gpu=all)
-        log "GPU support enabled"
+    for label in "${scope[@]}"; do run_args+=(--label "$label"); done
+    gpu_args
+    replace_container
+    log "Container successfully created and started"
+    if [[ -z $ssh_key ]]; then
+        printf '[INFO] Set the SSH and sudo password with: '
+        printf '%q ' "${engine[@]}" exec -it "$container_name" passwd "$container_user_name"
+        printf '\n'
     fi
-
-    # Do not remove an existing container until the replacement is configured.
-    if [[ $replace_existing == true ]]; then
-        "${engine[@]}" rm -fv "$container_name" || die "Failed to remove container"
-    fi
-    if "${engine[@]}" run "${run_args[@]}" "$image_name"; then
-        wait_for_sshd
-        log "Container successfully created and started"
-        if [[ -z $ssh_key ]]; then
-            printf '[INFO] Set the SSH and sudo password with: '
-            printf '%q ' "${engine[@]}" exec -it "$container_name" passwd "$container_user_name"
-            printf '\n'
-        fi
-    else
-        error "Container run failed"
-        exit 1
-    fi
-
-    # Display container information
-    log "Container information:"
-    "${engine[@]}" ps --filter "name=$container_name" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
-}
-
-wait_for_sshd() {
-    # A detached run can succeed before the entrypoint fails.
-    local attempt
-    for ((attempt=0; attempt<30; attempt++)); do
-        if "${engine[@]}" exec "$container_name" grep -qx sshd /proc/1/comm 2>/dev/null; then
-            return 0
-        fi
-        [[ $("${engine[@]}" inspect -f '{{.State.Running}}' "$container_name") == true ]] || break
-        sleep 1
-    done
-    error "SSH did not start in '$container_name'"
-    "${engine[@]}" inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}}' "$container_name" >&2 || true
-    "${engine[@]}" logs --tail 50 "$container_name" >&2 || true
-    return 1
 }
 
 # Function to query and display container IP
 query_ip() {
-    # Check if container exists and is running
-    if ! "${engine[@]}" ps --format '{{.Names}}' | grep -q "^${container_name}$"; then
-        error "Container '$container_name' is not running"
-        return 1
-    fi
+    require_container
+    [[ $("${engine[@]}" inspect -f '{{.State.Running}}' "$current_id") == true ]] || die "$container_name is not running"
 
     # Get container IP address and forwarded SSH port
     container_ip=""
@@ -412,10 +386,10 @@ query_ip() {
     forwarded_port=""
 
     if [[ $private_docker == true ]]; then
-        port_mapping=$("${engine[@]}" inspect -f '{{index .Config.Labels "devcontainer.ssh"}}' "$container_name")
+        port_mapping=$("${engine[@]}" inspect -f '{{index .Config.Labels "devcontainer.ssh"}}' "$current_id")
     else
-        container_ip=$("${engine[@]}" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name" 2>/dev/null || true)
-        port_mapping=$("${engine[@]}" port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
+        container_ip=$("${engine[@]}" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$current_id" 2>/dev/null || true)
+        port_mapping=$("${engine[@]}" port "$current_id" 22/tcp 2>/dev/null | head -n 1 || true)
     fi
     if [ -n "$port_mapping" ]; then
         forwarded_host=${port_mapping%:*}
@@ -445,13 +419,9 @@ query_ip() {
 
 # Function to stop and remove container
 stop_container() {
-    if "${engine[@]}" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
-        log "Stopping and removing container: $container_name"
-        "${engine[@]}" rm -fv "$container_name"
-        log "Container removed successfully"
-    else
-        warn "Container '$container_name' does not exist"
-    fi
+    lookup_container
+    if [[ -z $current_id ]]; then warn "No such environment: $container_name"; return; fi
+    "${engine[@]}" rm -fv "$current_id"
 }
 
 validate_config() {
@@ -471,7 +441,7 @@ use_portable_image() {
     os_version=$source_os
     build_mode=$source_mode
     validate_config
-    container_name="dev_${os_version}_${build_mode}_${container_user_name}"
+    environment_identity
     image_name=$1
 }
 
@@ -518,6 +488,11 @@ while (($#)); do
         -s|--stop) set_action stop ;;
         -i|--ip) set_action ip ;;
         -c|--config) set_action config ;;
+        --version) echo "V$version"; exit 0 ;;
+        --replace) replace=true ;;
+        --dry-run) dry_run=true ;;
+        --list-envs|--list-images|--disk-usage|--clean-cache|--start|--halt|--restart|--shell|--logs)
+            set_action "${1#--}" ;;
         --privileged) privileged=true ;;
         --daemon-stop) set_action daemon-stop ;;
         --engine)
@@ -526,7 +501,7 @@ while (($#)); do
             [[ $# -gt 0 && $1 != -* ]] || die "Expected --engine COMMAND [ARGS...]"
             break ;;
         -o|--os|-m|--mode|-p|--container-runtime|-w|--workspace-dir|-a|--ssh-bind-address|-P|--ssh-host-port|\
-        --storage|--storage-dir|--storage-driver|--ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
+        --name|--gpu|--storage|--storage-dir|--storage-driver|--ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
             [[ -n ${2:-} && $2 != -* ]] || die "Missing value for $1"
             case "$1" in
                 -o|--os) requested_os=$2; os_version=$2 ;;
@@ -534,7 +509,9 @@ while (($#)); do
                 -p|--container-runtime) container_runtime=$2 ;;
                 -w|--workspace-dir) workspace_dir=$2 ;;
                 -a|--ssh-bind-address) ssh_bind_address=$2 ;;
-                -P|--ssh-host-port) ssh_host_port=$2 ;;
+                -P|--ssh-host-port) ssh_host_port=$2; port_requested=true ;;
+                --name) env_name=$2 ;;
+                --gpu) gpu=$2 ;;
                 --storage) storage=$2 ;;
                 --storage-dir) storage_dir=$2 ;;
                 --storage-driver)
@@ -555,6 +532,13 @@ while (($#)); do
 done
 
 action=${action:-build}
+if [[ -n $env_name ]]; then
+    [[ $env_name =~ ^[a-z0-9][a-z0-9_-]{0,62}$ && $env_name != homes ]] || die "Invalid environment name"
+    if [[ -z ${port_requested:-} ]]; then ssh_host_port=0; fi
+fi
+[[ $gpu =~ ^(none|auto|all|[0-9]+(,[0-9]+)*)$ ]] || die "Invalid GPU selector"
+[[ $dry_run == false || $action == clean-cache ]] || die "--dry-run requires --clean-cache"
+[[ $action != clean-cache || $storage == project ]] || die "No cleanup on system storage"
 validate_config
 if [[ -z $container_runtime ]]; then
     if command -v podman >/dev/null; then container_runtime=podman; else container_runtime=docker; fi
@@ -580,7 +564,8 @@ workspace_dir=$(realpath -m -- "$workspace_dir")
 read -r base_image distro_name distro_version distro_codename <<< "${OS_CONFIGS[$os_version]}"
 base_image=${base_override:-$base_image}
 image_name=${image_override:-dev_${os_version}_${build_mode}_${host_user_name}}
-container_name="dev_${os_version}_${build_mode}_${container_user_name}"
+if [[ -n $env_name && -z $image_override ]]; then image_name+="-$env_name"; fi
+environment_identity
 [[ $storage == project || $storage == system ]] || die "Invalid storage: $storage"
 storage_dir=$(realpath -m -- "$storage_dir")
 [[ $storage_dir != *:* && $storage_dir != / ]] || die "Invalid storage directory"
@@ -596,13 +581,27 @@ if [[ $action == daemon-stop ]]; then exit 0; fi
 if [[ $action == engine ]]; then exec "${engine[@]}" "$@"; fi
 
 case $action in
+    list-envs) list_environments; exit 0 ;;
+    list-images) "${engine[@]}" images --filter "label=devcontainer.project=$project_id" --filter "label=devcontainer.owner=$host_user_id"; exit 0 ;;
+    disk-usage) disk_usage; exit 0 ;;
+    clean-cache) clean_cache; exit 0 ;;
+    start|halt|restart|shell|logs)
+        require_container
+        case $action in
+            shell) "${engine[@]}" exec -it -u "$container_user_name" "$current_id" bash -l ;;
+            logs) "${engine[@]}" logs --tail 200 "$current_id" ;;
+            halt) "${engine[@]}" stop "$current_id" ;;
+            *) "${engine[@]}" "$action" "$current_id"; query_ip ;;
+        esac
+        exit 0 ;;
     build) show_config; build_image ;;
     run) if [[ -n $image_override ]]; then use_portable_image "$image_name"; fi ;;
     pull) "${engine[@]}" pull "$target"; use_portable_image "$target" ;;
     load) load_image "$target" ;;
     snapshot)
         warn "Snapshots exclude /home/$container_user_name and its workspace. Review system files for credentials before sharing."
-        "${engine[@]}" commit "$container_name" "$target"
+        require_container
+        "${engine[@]}" commit "$current_id" "$target"
         exit 0 ;;
     save) save_image "$target"; exit 0 ;;
     push)

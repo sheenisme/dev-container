@@ -69,6 +69,30 @@ This repository provides a highly customizable development container environment
 - 所有尝试都使用同一个目录，默认为项目的 `.runtime/`，也可以用 `--storage-dir DIR` 指定。脚本不会自动换盘或连接系统 Docker。VFS 会复制各层，完整镜像的构建可能更慢，磁盘占用也会更大。
 - 已有数据沿用原驱动。如需换驱动，请使用新目录并指定 `--storage-driver overlay2`、`--storage-driver fuse-overlayfs` 或 `--storage-driver vfs`。指定驱动后不再自动切换。遇到磁盘已满等无关错误时，脚本会停止并提示原因。
 
+### V2.1.1 多环境管理
+
+命名环境默认自动分配 SSH 端口。名称使用小写字母、数字、下划线和连字符，首字符为字母或数字，最长 63 个字符，保留名称 `homes`。环境名决定容器名和两个挂载目录的名称。未命名时沿用原来按系统和模式生成的名称。
+
+```bash
+./setup.sh --version
+./setup.sh -p docker --name research -o ubuntu2404 --gpu 0,1
+./setup.sh -p docker --name tools -o ubuntu2404 -m minimal
+./setup.sh -p docker --list-envs
+./setup.sh -p docker --list-images
+./setup.sh -p docker --name tools --shell
+./setup.sh -p docker --name tools --logs
+./setup.sh -p docker --name tools --halt
+./setup.sh -p docker --name tools --start
+./setup.sh -p docker --name tools --restart
+./setup.sh -p docker --name tools --disk-usage
+./setup.sh -p docker --clean-cache --dry-run
+```
+
+- `--halt` 保留容器，`-s` 删除容器。管理时沿用原来的运行时、工作区和存储路径。替换同名环境需要确认，非交互模式须显式传入 `--replace`。脚本先核对项目路径、宿主机 UID、工作区及环境名。无标签旧容器请先备份并使用新名称。原始 `--engine` 命令不做归属检查。
+- 新容器通过 SSH 和目录可写性检查后才移除旧容器。失败时恢复旧容器及其启停状态，挂载文件和镜像标签不在回滚范围内。
+- `--gpu none` 为默认值。`auto` 在检测到支持时请求全部显卡，`all` 和编号列表要求运行时支持 NVIDIA。项目 Docker 启动时注册已安装的 NVIDIA runtime。Podman 使用 `nvidia-ctk cdi list` 中的设备。安装驱动后，需重启空闲的项目 Docker。
+- `--clean-cache` 只清理本项目独占存储中超过 24 小时的 Docker 未使用构建缓存或带项目标签的 Podman 悬空镜像。先用 `--dry-run` 查看范围和命令，显示的总用量不等于可释放量。不清理系统存储、卷、主目录和代码。旧版未标记的存储只支持查看。
+
 ### Docker 与 Podman 对比
 
 | 运行时 | 默认行为 | 典型用途 |
@@ -216,7 +240,7 @@ docker login registry.example.com
   - 格式：`dev_<os_version>_<mode>_<username>`
   - 示例：`dev_ubuntu2204_full_sheen`
 - **SSH 支持：** 项目 Docker 直接监听指定端口，其他模式转发至容器 22 端口
-- **GPU 支持：** 如检测到 NVIDIA runtime 自动启用 GPU
+- **GPU 支持：** 默认关闭，按需使用 `--gpu`
 - **Shell：** ZSH（完整模式）或 Bash（精简模式）
 
 ---
@@ -257,14 +281,14 @@ ssh -p 2222 sheen@127.0.0.1
 
 ```shell
 cd scripts
-./set_proxy.sh -s [PROXY_URL]   # 设置代理（不指定则用默认）
+./set_proxy.sh -s [PROXY_URL]   # 设置代理（省略 URL 时自动检测）
 ./set_proxy.sh -u               # 取消代理
 ./set_proxy.sh -t               # 测试代理连通性
 ./set_proxy.sh -st              # 显示当前代理状态
 ./set_proxy.sh -h               # 显示帮助
 ```
 
-- 脚本会自动为 `git`、`npm`、`pip`、`conda` 配置代理（如已安装）。
+- 只设置 Shell 环境变量，不改写工具配置。新开登录会话后生效。使用 `--restore` 撤销本版脚本设置。已有主目录需要自行更新代理脚本，旧版改写的配置需从备份恢复。
 
 ---
 
@@ -278,7 +302,7 @@ cd scripts
 | LLVM/Clang | ✅ Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18 | ❌ |
 | Python 发行版 | Miniconda | 系统 Python 3 |
 | 开发工具 | 完整套装 | 仅必要工具（gcc、git、cmake） |
-| 镜像大小 | 较大（~2-3GB） | 较小（~800MB-1GB） |
+| 镜像大小 | 较大（~3–6 GB） | 较小（~1.5–3 GB） |
 | 构建时间 | 较长（~10-15分钟） | 较快（~5-8分钟） |
 
 ### 完整模式功能
@@ -370,6 +394,7 @@ install_zsh_plugins
 
 ## 📝 更新日志
 
+- **2026-12-15** ([V2.1.1](docs/releases/V2.1.1.md)) 容器归属检查、替换回滚、多环境、缓存管理、GPU 选择及 CentOS 兼容修复
 - **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) 持久化主目录、项目独立存储和镜像迁移
   - 通过命令行选择 Docker 或 Podman，配置工作区和 SSH。
   - Ubuntu 和 CentOS 使用各自的安装脚本，支持区域软件源。

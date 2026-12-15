@@ -69,6 +69,30 @@ Run `./setup.sh -p docker --engine info --format '{{.Driver}} {{.DockerRootDir}}
 - All attempts use the same directory, either the project's `.runtime/` or the path you choose with `--storage-dir DIR`. Setup never switches disks or connects to system Docker automatically. VFS copies layers, so full builds can take longer and require much more space.
 - Existing stores reuse their driver. To select a different one, choose a fresh directory and pass `--storage-driver overlay2`, `--storage-driver fuse-overlayfs` or `--storage-driver vfs`. Explicit choices disable fallback. A full disk or unrelated startup error stops setup.
 
+### Managing multiple environments in V2.1.1
+
+Named environments get a free SSH port by default. Use up to 63 lowercase letters, digits, underscores or hyphens, starting with a letter or digit. The name `homes` is reserved. Names select separate containers and mount directories. Omitting the name keeps the OS and mode defaults.
+
+```bash
+./setup.sh --version
+./setup.sh -p docker --name research -o ubuntu2404 --gpu 0,1
+./setup.sh -p docker --name tools -o ubuntu2404 -m minimal
+./setup.sh -p docker --list-envs
+./setup.sh -p docker --list-images
+./setup.sh -p docker --name tools --shell
+./setup.sh -p docker --name tools --logs
+./setup.sh -p docker --name tools --halt
+./setup.sh -p docker --name tools --start
+./setup.sh -p docker --name tools --restart
+./setup.sh -p docker --name tools --disk-usage
+./setup.sh -p docker --clean-cache --dry-run
+```
+
+- `--halt` keeps the container. `-s` removes it. Use the same runtime, workspace and storage path for subsequent commands. Replacement requires confirmation or explicit `--replace`. The project path, host UID, workspace and environment must match. Back up legacy containers and use a different name. Raw `--engine` commands bypass these checks.
+- Failed SSH or mount checks restore the previous container and running state. Bind mount edits and image tags are outside rollback.
+- `--gpu none` is the default. `auto` requests all GPUs when detected. Explicit `all` or numeric lists require NVIDIA support. Project Docker registers an installed NVIDIA runtime at startup. Restart the idle project daemon after installation. Podman checks `nvidia-ctk cdi list`.
+- `--clean-cache` removes unused Docker build cache or dangling project-labelled Podman images older than 24 hours only in a dedicated, marked project store. Preview scope and commands with `--dry-run`. Totals are not estimates of reclaimed space. System storage, volumes, home and code mounts are excluded. Older unmarked stores support reporting only.
+
 ### Docker vs Podman
 
 | Runtime | Default behavior | Typical use |
@@ -216,7 +240,7 @@ Project code lives under `/data/sg/dev_ubuntu2404_full_sheen`, and the home unde
   - Format: `dev_<os_version>_<mode>_<username>`
   - Example: `dev_ubuntu2204_full_sheen`
 - **SSH enabled:** Project Docker binds the specified port directly. Other modes forward to port 22.
-- **GPU support:** Automatically enabled if NVIDIA runtime is available
+- **GPU support:** Opt in with `--gpu`
 - **Shell:** ZSH (full mode) or Bash (minimal mode)
 
 ---
@@ -257,14 +281,14 @@ A helper script is provided for proxy management:
 
 ```shell
 cd scripts
-./set_proxy.sh -s [PROXY_URL]   # Set proxy (use default if not provided)
+./set_proxy.sh -s [PROXY_URL]   # Set proxy or detect a local proxy
 ./set_proxy.sh -u               # Unset proxy
 ./set_proxy.sh -t               # Test proxy connection
 ./set_proxy.sh -st              # Show current proxy status
 ./set_proxy.sh -h               # Show help
 ```
 
-- The script will also configure proxy for `git`, `npm`, `pip`, and `conda` if available.
+- The helper sets shell variables without rewriting tool configuration. Start a new login session after changes. Use `--restore` to remove its overrides. Existing homes retain old scripts. Restore any previous configuration loss from backup.
 
 ---
 
@@ -278,7 +302,7 @@ cd scripts
 | LLVM/Clang | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
 | Python Distribution | Miniconda | System Python 3 |
 | Development Tools | Complete set | Essential only (gcc, git, cmake) |
-| Image Size | Larger (~2-3GB) | Smaller (~800MB-1GB) |
+| Image Size | Larger (~3–6 GB) | Smaller (~1.5–3 GB) |
 | Build Time | Longer (~10-15 min) | Faster (~5-8 min) |
 
 ### Full Mode Features
@@ -370,6 +394,7 @@ Includes:
 
 ## 📝 Changelog
 
+- **2026-12-15** ([V2.1.1](docs/releases/V2.1.1.md)) Environment ownership, rollback, named containers, cache management, GPU selection and CentOS fixes
 - **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) Persistent homes, project-local runtime storage and portable images
   - Select Docker or Podman and configure the workspace and SSH from the command line.
   - Use separate Ubuntu and CentOS package installers with regional mirrors.

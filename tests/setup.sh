@@ -184,6 +184,11 @@ if ./setup.sh -p docker --storage-dir "$tmp/storage" --engine ps >/dev/null 2>&1
 absent "docker "
 reject -p docker --daemon-stop
 reject --storage invalid
+reject -p docker --storage-driver overlay2
+if ./setup.sh -p podman --storage-driver vfs -c >/dev/null 2>&1; then exit 1; fi
+if ./setup.sh -p docker --storage-driver invalid -c >/dev/null 2>&1; then exit 1; fi
+./setup.sh -p docker --storage-driver vfs -c > "$TRACE"
+has 'Docker storage driver preference: vfs'
 # The Docker client must ignore the active context and target the project socket.
 : > "$TRACE"
 (
@@ -191,6 +196,7 @@ reject --storage invalid
     die() { echo "$*" >&2; exit 1; }
     export DOCKER_CONTEXT=shared DOCKER_HOST=unix:///run/docker.sock
     storage=project
+    storage_driver=auto
     storage_dir="$tmp/storage"
     host_user_id=0
     container_runtime=docker

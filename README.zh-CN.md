@@ -58,8 +58,16 @@ This repository provides a highly customizable development container environment
 - `--storage-dir DIR` 可更改存储根目录。请指定一个专用目录，权限为 700。后续命令使用同一路径。`-w` 只管理主目录和代码。
 - Docker 使用独立的 Unix 套接字、配置和数据目录。不会自动迁移共享实例里的镜像，也不会回退到共享实例。显式指定 `--storage system` 才会使用现有客户端配置。直接调用 `docker` 或 `podman` 可能访问共享资源，请用 `--engine` 管理项目实例。Docker 官方将[多实例运行](https://docs.docker.com/reference/cli/dockerd/#run-multiple-daemons)标为实验性功能。
 - 为避免更改宿主机网桥和防火墙，项目 Docker 使用宿主机网络。SSH 默认仅监听 `127.0.0.1:2222`，`-P 0` 通过 Python 3 选择空闲端口。容器可访问宿主机本地服务，其他进程监听的端口也直接使用宿主机网络。仅运行可信镜像，注意端口冲突和对外监听地址。
-- 在 NFS 上，root 模式需要 `fuse-overlayfs` 和 `/dev/fuse`。不同存储服务器的能力有差异。[Rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode) 请用 `--storage-dir` 指向本地磁盘。
+- 在 NFS 上，root 模式默认需要 `fuse-overlayfs` 和 `/dev/fuse`。不同存储服务器的能力有差异。[Rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode) 请用 `--storage-dir` 指向本地磁盘。
 - Ubuntu 的两种模式都在首次安装证书时安装 `apt-utils`。首次配置该包前可能仍有一条 debconf 延迟配置提示。
+
+### 项目 Docker 启动时报 `driver not supported: overlay2`
+
+先运行 `./setup.sh -p docker --engine info --format '{{.Driver}}'`。这会启动或复用项目实例，不会构建镜像。默认的 `--storage-driver auto` 复用已有驱动。对新目录，如果 `overlay2` 初始化明确报不支持，脚本会尝试 `fuse-overlayfs`，需要宿主机已安装该程序且能访问 `/dev/fuse`。
+
+- 无法使用 FUSE 时，优先用 `--storage-dir` 指向本地数据盘上的新目录。后续命令需要沿用该路径。`-w` 只更改主目录和代码的位置。
+- 若没有合适的本地盘且空间充足，可显式使用 `--storage-driver vfs`。它会复制各层，完整镜像的构建较慢且占用更多空间。脚本不会自动选择它。
+- 不要删除 `.runtime/` 或在已有数据上切换驱动。需要更换驱动时请使用新的专用目录。脚本不会自动切换到系统 Docker。
 
 ### Docker 与 Podman 对比
 

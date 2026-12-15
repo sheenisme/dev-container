@@ -112,8 +112,21 @@ jobs:
     - name: Test setup options and migration commands
       run: |
         bash tests/setup.sh
+        bash tests/docker-storage.sh
         bash tests/ubuntu-packages.sh
         bash tests/centos-packages.sh
+
+    - name: Check isolated Docker startup without building an image
+      if: github.event_name == 'push' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
+      run: |
+        project_docker() {
+          sudo ./setup.sh -p docker --storage-dir "$RUNNER_TEMP/project-docker" "$@"
+        }
+        trap 'project_docker --daemon-stop' EXIT
+        driver=$(project_docker --storage-driver vfs --engine info --format '{{.Driver}}')
+        test "$driver" = vfs
+        project_docker --daemon-stop
+        test "$(project_docker --engine info --format '{{.Driver}}')" = vfs
 
     - name: Show configuration
       run: ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c

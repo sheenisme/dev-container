@@ -31,6 +31,7 @@ container_runtime=""
 workspace_dir="$project_dir/workspace"
 storage=project
 storage_dir="$project_dir/.runtime"
+storage_driver=""
 container_user_name=sheen
 ssh_bind_address=127.0.0.1
 ssh_host_port=2222
@@ -61,6 +62,8 @@ Options:
   -w, --workspace-dir DIR  Host root for homes and code (default: $project_dir/workspace)
       --storage MODE       project (default) or system (use existing service)
       --storage-dir DIR    Private project storage base (default: $project_dir/.runtime)
+      --storage-driver NAME
+                           Project Docker only: auto (default), overlay2, fuse-overlayfs or vfs
   -a, --ssh-bind-address IP
                            SSH bind IP (default 127.0.0.1)
   -P, --ssh-host-port PORT SSH host port (default 2222, 0 for random)
@@ -113,6 +116,7 @@ show_config() {
         echo "  Runtime temp: $runtime_dir/tmp"
         if [[ $private_docker == true ]]; then
             echo "  Docker socket: $docker_socket"
+            echo "  Docker storage driver preference: $storage_driver"
             echo "  Docker network: host"
         fi
     fi
@@ -521,7 +525,7 @@ while (($#)); do
             [[ $# -gt 0 && $1 != -* ]] || die "Expected --engine COMMAND [ARGS...]"
             break ;;
         -o|--os|-m|--mode|-p|--container-runtime|-w|--workspace-dir|-a|--ssh-bind-address|-P|--ssh-host-port|\
-        --storage|--storage-dir|--ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
+        --storage|--storage-dir|--storage-driver|--ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
             [[ -n ${2:-} && $2 != -* ]] || die "Missing value for $1"
             case "$1" in
                 -o|--os) requested_os=$2; os_version=$2 ;;
@@ -532,6 +536,11 @@ while (($#)); do
                 -P|--ssh-host-port) ssh_host_port=$2 ;;
                 --storage) storage=$2 ;;
                 --storage-dir) storage_dir=$2 ;;
+                --storage-driver)
+                    case "$2" in
+                        auto|overlay2|fuse-overlayfs|vfs) storage_driver=$2 ;;
+                        *) die "Invalid Docker storage driver: $2" ;;
+                    esac ;;
                 --ssh-key) ssh_key=$2 ;;
                 --region) region=$2 ;;
                 --base-image) base_override=$2 ;;
@@ -575,6 +584,10 @@ container_name="dev_${os_version}_${build_mode}_${container_user_name}"
 storage_dir=$(realpath -m -- "$storage_dir")
 [[ $storage_dir != *:* && $storage_dir != / ]] || die "Invalid storage directory"
 runtime_paths
+if [[ -n $storage_driver && $private_docker != true ]]; then
+    die "--storage-driver requires -p docker --storage project"
+fi
+storage_driver=${storage_driver:-auto}
 if [[ $action == config ]]; then show_config; exit 0; fi
 if [[ $action == daemon-stop && $private_docker != true ]]; then die "--daemon-stop requires -p docker --storage project"; fi
 prepare_runtime

@@ -38,37 +38,99 @@ verify_runtime_root() {
     [[ $actual == "$data_root" ]] || die "Wrong runtime data root: expected $data_root, got $actual"
 }
 
+fuse_available() {
+    command -v fuse-overlayfs >/dev/null && [[ -c /dev/fuse && -r /dev/fuse && -w /dev/fuse ]]
+}
+
+# Docker stores image metadata per driver. Switching an initialized store would
+# hide its existing images and containers, even when dockerd can start.
+existing_docker_driver() {
+    local path driver=""
+    for path in "$data_root"/image/*; do
+        [[ -d $path ]] || continue
+        [[ -z $driver ]] || die "Multiple Docker drivers found in $data_root. Use a fresh --storage-dir."
+        driver=${path##*/}
+        case "$driver" in
+            overlay2|fuse-overlayfs|vfs) ;;
+            *) die "Unknown Docker driver $driver in $data_root. Use a fresh --storage-dir." ;;
+        esac
+    done
+    if [[ -z $driver ]]; then
+        for path in "$data_root"/{containers,overlay2,fuse-overlayfs,vfs/dir}/*; do
+            [[ ! -e $path ]] || die "Cannot identify the existing Docker storage driver in $data_root. Use a fresh --storage-dir."
+        done
+    fi
+    printf '%s' "$driver"
+}
+
 start_project_docker() (
     # Serialize only startup. The background daemon must not inherit the lock.
     exec 9>"$run_dir/start.lock"
     flock -w 60 9 || die "Timed out waiting for the project Docker lock"
-    if "${engine[@]}" info >/dev/null 2>&1; then return; fi
+    local pid i driver=$storage_driver existing log_file="$runtime_dir/dockerd.log" offset failure
+    if "${engine[@]}" info >/dev/null 2>&1; then
+        if [[ $driver != auto ]]; then
+            existing=$("${engine[@]}" info --format '{{.Driver}}')
+            [[ $driver == "$existing" ]] || die "Project Docker is running with $existing. Use a fresh --storage-dir for $driver."
+        fi
+        return
+    fi
     command -v dockerd >/dev/null || die "Project storage requires a local dockerd executable"
-    local pid i driver=overlay2
     if [[ -f $run_dir/docker.pid ]]; then
         pid=$(cat "$run_dir/docker.pid")
         if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
             die "Project Docker process $pid is already starting or unavailable. Check $runtime_dir/dockerd.log"
         fi
     fi
-    if [[ $network_fs == true ]]; then driver=fuse-overlayfs; fi
+    existing=$(existing_docker_driver) || exit 1
+    if [[ -n $existing ]]; then
+        [[ $driver == auto || $driver == "$existing" ]] ||
+            die "Existing Docker data uses $existing. Use a fresh --storage-dir for $driver."
+        driver=$existing
+    elif [[ $driver == auto ]]; then
+        driver=overlay2
+        if [[ $network_fs == true ]]; then driver=fuse-overlayfs; fi
+    fi
     # Use dockerd's own managed containerd and keep all persistent layers under data-root.
     printf '%s\n' '{"features":{"containerd-snapshotter":false}}' > "$run_dir/daemon.json"
     local -a args=(
         --config-file="$run_dir/daemon.json" --data-root="$data_root"
         --exec-root="$run_dir/exec" --pidfile="$run_dir/docker.pid"
-        --host="unix://$docker_socket" --group=root --storage-driver="$driver"
+        --host="unix://$docker_socket" --group=root
         --bridge=none --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false
     )
-    log "Starting project Docker ($driver) under $runtime_dir" >&2
-    DOCKER_TMPDIR="$TMPDIR" nohup dockerd "${args[@]}" 9>&- </dev/null >>"$runtime_dir/dockerd.log" 2>&1 &
-    pid=$!
-    for ((i=0; i<120; i++)); do
-        if "${engine[@]}" info >/dev/null 2>&1; then return; fi
-        if ! kill -0 "$pid" 2>/dev/null; then break; fi
-        sleep 0.5
+    while :; do
+        if [[ $driver == fuse-overlayfs ]] && ! fuse_available; then
+            die "Project Docker needs fuse-overlayfs and access to /dev/fuse. Install fuse-overlayfs or use --storage-dir on a compatible local disk. For an empty store, --storage-driver vfs is slower and uses much more space."
+        fi
+        log "Starting project Docker ($driver) under $runtime_dir" >&2
+        # Only inspect this attempt. A prior overlay error must not mask a new failure.
+        offset=0
+        if [[ -f $log_file ]]; then offset=$(stat -c %s "$log_file"); fi
+        DOCKER_TMPDIR="$TMPDIR" nohup dockerd "${args[@]}" --storage-driver="$driver" 9>&- </dev/null >>"$log_file" 2>&1 &
+        pid=$!
+        for ((i=0; i<120; i++)); do
+            if "${engine[@]}" info >/dev/null 2>&1; then return; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 0.5
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            die "Project Docker startup timed out. Check $log_file"
+        fi
+        wait "$pid" || true
+        failure=$(tail -c "+$((offset + 1))" "$log_file" | tail -n 12)
+        if [[ $storage_driver == auto && $driver == overlay2 && -z $existing &&
+              $failure == *"error initializing graphdriver: driver not supported: overlay2"* ]]; then
+            existing=$(existing_docker_driver) || exit 1
+            if [[ -z $existing ]]; then
+                warn "overlay2 is unsupported on $data_root ($(stat -f -c %T "$runtime_dir")). Trying fuse-overlayfs."
+                driver=fuse-overlayfs
+                continue
+            fi
+        fi
+        error "Project Docker ($driver) failed: ${failure##*$'\n'}"
+        die "See $log_file. To change drivers without affecting existing data, use a fresh --storage-dir on a local disk."
     done
-    die "Project Docker did not start. See $runtime_dir/dockerd.log"
 )
 
 stop_project_docker() (
@@ -116,11 +178,11 @@ prepare_runtime() {
     case "$(stat -f -c %T "$runtime_dir")" in
         nfs*|cifs*|smb*|lustre*) network_fs=true ;;
     esac
-    if [[ $network_fs == true ]]; then
+    if [[ $network_fs == true && $private_docker != true ]]; then
         if [[ $host_user_id != 0 ]]; then
             die "Rootless Podman needs local storage. Use --storage-dir /path/on/a/local/disk"
         fi
-        command -v fuse-overlayfs >/dev/null && [[ -c /dev/fuse ]] ||
+        fuse_available ||
             die "Network storage requires fuse-overlayfs and /dev/fuse. Choose a local --storage-dir otherwise."
     fi
     if [[ $private_docker == true ]]; then

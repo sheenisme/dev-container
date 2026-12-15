@@ -58,8 +58,16 @@ The default `--storage project` stores images, build cache, writable layers, vol
 - Choose a dedicated private directory (mode 700) with `--storage-dir DIR`. Use that path on subsequent commands. The `-w` option controls only home and code mounts.
 - Docker uses its own Unix socket, configuration and data root. Existing system images stay in their original store. Only `--storage system` selects the existing client configuration. Use `--engine` for project commands since bare Docker or Podman commands may target shared resources. Docker lists [running multiple daemons](https://docs.docker.com/reference/cli/dockerd/#run-multiple-daemons) as experimental.
 - Project Docker disables bridge and firewall management and uses host networking. SSH listens on `127.0.0.1:2222` by default. Use `-P 0` with Python 3 to pick a free port. Containers can reach host-local services and their own listeners use host ports directly. Use trusted images and check listening addresses and port conflicts.
-- On NFS, root mode requires `fuse-overlayfs` and `/dev/fuse`. Support varies by storage server. For [rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode), point `--storage-dir` at a local filesystem.
+- On NFS, the default root configuration requires `fuse-overlayfs` and `/dev/fuse`. Support varies by storage server. For [rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode), point `--storage-dir` at a local filesystem.
 - Both Ubuntu modes install `apt-utils` with the initial certificates. A debconf deferral message can still appear before that package is configured.
+
+### Project Docker reports `driver not supported: overlay2`
+
+Run `./setup.sh -p docker --engine info --format '{{.Driver}}'` to start or reuse the project daemon without building an image. The default `--storage-driver auto` reuses an existing driver. For a new store, if Docker explicitly rejects `overlay2`, setup retries with `fuse-overlayfs`. This requires the host executable and access to `/dev/fuse`.
+
+- If FUSE is unavailable, prefer a fresh `--storage-dir` on a compatible local data disk. Use the same path for later commands. The `-w` option only moves the home and code.
+- If there is no suitable local disk and you have enough space, explicitly select `--storage-driver vfs`. It copies each layer, making full builds slower and larger. Setup never selects it automatically.
+- Keep `.runtime/` intact. Use a fresh directory when changing drivers. Setup never falls back to the system Docker daemon.
 
 ### Docker vs Podman
 

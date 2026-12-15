@@ -79,12 +79,21 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
       
+    - name: Validate shared container scripts
+      run: |
+        test -x setup.sh
+        test -f scripts/set_proxy.sh
+        for script in scripts/container/{configure-sources,ubuntu-packages,entrypoint}.sh; do
+          test -x "$script"
+          bash -n "$script"
+        done
+
     - name: Set up Podman environment
       run: |
         sudo apt-get update
         sudo apt-get install -y podman
         podman --version
-        podman info
+        ./setup.sh -p podman --engine info
         
     - name: Free up disk space
       run: |
@@ -100,21 +109,10 @@ jobs:
         # Show available disk space
         df -h
         
-    - name: Create scripts directory
-      run: |
-        mkdir -p scripts
-        # Create a dummy set_proxy.sh if it doesn't exist
-        if [ ! -f scripts/set_proxy.sh ]; then
-          echo '#!/bin/bash' > scripts/set_proxy.sh
-          echo 'echo "Proxy script placeholder"' >> scripts/set_proxy.sh
-          chmod +x scripts/set_proxy.sh
-        fi
-        
-    - name: Make setup.sh executable
-      run: chmod +x ./setup.sh
-      
     - name: Test setup options and migration commands
-      run: bash tests/setup.sh
+      run: |
+        bash tests/setup.sh
+        bash tests/ubuntu-packages.sh
 
     - name: Show configuration
       run: ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c
@@ -122,41 +120,15 @@ jobs:
     - name: Build Podman image and run container using setup.sh
       id: build_and_run
       run: |
-        # Create logs directory
         mkdir -p logs
+        CONTAINER_NAME="dev_${{ matrix.os_version }}_${{ matrix.build_mode }}_sheen"
+        echo "container_name=$CONTAINER_NAME" >> "$GITHUB_OUTPUT"
 
-        # Use a disposable SSH key outside the build context.
+        # Keep the private key outside the build context.
         ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/dev-container-key"
-        ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 \
-          --ssh-key "$RUNNER_TEMP/dev-container-key.pub" -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b || {
-          echo "Error: setup.sh failed with exit code $?"
-          echo "SETUP SCRIPT ERROR" > logs/container_logs.txt
-          podman ps -a >> logs/container_logs.txt
-          podman images >> logs/container_logs.txt
-          echo "FAILED=true" >> $GITHUB_ENV
-          exit 1
-        }
+        ./setup.sh -p podman -w "$GITHUB_WORKSPACE/workspace" -P 0 \
+          --ssh-key "$RUNNER_TEMP/dev-container-key.pub" -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b
 
-        # Capture container name for later steps
-        HOST_USER=$(whoami)
-        CONTAINER_USER="sheen"
-        CONTAINER_NAME="dev_${{ matrix.os_version }}_${{ matrix.build_mode }}_${CONTAINER_USER}"
-
-        if [ -z "$CONTAINER_NAME" ]; then
-          echo "Error: Container not created or not running"
-          echo "CONTAINER NOT FOUND" > logs/container_logs.txt
-          echo "Container was not created or is not running" >> logs/container_logs.txt
-          echo "Podman containers:" >> logs/container_logs.txt
-          podman ps -a >> logs/container_logs.txt
-          echo "Podman images:" >> logs/container_logs.txt
-          podman images >> logs/container_logs.txt
-          echo "FAILED=true" >> $GITHUB_ENV
-          exit 1
-        fi
-
-        echo "container_name=$CONTAINER_NAME" >> $GITHUB_OUTPUT
-        echo "Container name: $CONTAINER_NAME"
-        
     - name: Get container IP using setup.sh
       id: container_ip
       run: |
@@ -165,8 +137,8 @@ jobs:
 
         # Capture both direct IP and forwarded port for later steps
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        CONTAINER_IP=$(podman inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)
-        PORT_MAPPING=$(podman port "$CONTAINER_NAME" 22/tcp 2>/dev/null | head -n 1 || true)
+        CONTAINER_IP=$(./setup.sh -p podman --engine inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)
+        PORT_MAPPING=$(./setup.sh -p podman --engine port "$CONTAINER_NAME" 22/tcp 2>/dev/null | head -n 1 || true)
         FORWARDED_HOST=""
         FORWARDED_PORT=""
         if [ -n "$PORT_MAPPING" ]; then
@@ -211,11 +183,11 @@ jobs:
         echo "Verifying container: $CONTAINER_NAME"
         
         # Check container status
-        podman ps --filter "name=$CONTAINER_NAME"
+        ./setup.sh -p podman --engine ps --filter "name=$CONTAINER_NAME"
 
         # Check container logs
         echo "Container logs:"
-        podman logs "$CONTAINER_NAME" || true
+        ./setup.sh -p podman --engine logs "$CONTAINER_NAME" || true
         
     - name: Test container basic functionality
       if: steps.build_and_run.outputs.container_name != ''
@@ -225,10 +197,10 @@ jobs:
         echo "Testing container functionality..."
         
         # Test if SSH service is running
-        podman exec "$CONTAINER_NAME" systemctl status ssh || podman exec "$CONTAINER_NAME" service ssh status || podman exec "$CONTAINER_NAME" ps aux | grep sshd
+        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" systemctl status ssh || ./setup.sh -p podman --engine exec "$CONTAINER_NAME" service ssh status || ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ps aux | grep sshd
 
         # Test SSH port is listening
-        podman exec "$CONTAINER_NAME" netstat -tlnp | grep :22 || podman exec "$CONTAINER_NAME" ss -tlnp | grep :22
+        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" netstat -tlnp | grep :22 || ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ss -tlnp | grep :22
         
     - name: Test user environment
       id: test_user_env
@@ -242,30 +214,37 @@ jobs:
         
         # Test user home directory structure
         echo "Checking user home directory:"
-        podman exec "$CONTAINER_NAME" ls -la /home/sheen/ > logs/home_dir.log 2>&1
+        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ls -la /home/sheen/ > logs/home_dir.log 2>&1
         cat logs/home_dir.log
 
         # Test workspace directory mount
         echo "Testing workspace mount:"
-        podman exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1 || echo "Workspace mount issue detected" >> logs/workspace_mount.log
+        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1 || echo "Workspace mount issue detected" >> logs/workspace_mount.log
         cat logs/workspace_mount.log
 
         # Create container info and logs early for debugging
         echo "Container information:" > logs/container_info.txt
-        podman inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
-        podman logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
+        ./setup.sh -p podman --engine inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
+        ./setup.sh -p podman --engine logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         
-        podman exec -u sheen "$CONTAINER_NAME" sh -ec '
+        ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" sh -ec '
+          if [ -f /etc/debian_version ]; then command -v apt-extracttemplates; fi
+          test "$(id -u):$(id -g)" = 1000:1000
           test "$(locale charmap)" = UTF-8
           test "$TZ" = America/Los_Angeles
           test "$(cat /etc/timezone)" = "$TZ"
           test "$(readlink -f /etc/localtime)" = "/usr/share/zoneinfo/$TZ"
-          test -f /home/sheen/scripts/set_proxy.sh
+          test -x /usr/local/bin/configure-sources
+          test -x /usr/local/bin/ubuntu-packages
+          test -x /usr/local/bin/dev-container-entrypoint
+          test -x /home/sheen/scripts/set_proxy.sh
           test "$(stat -c %a /home/sheen/.ssh)" = 700
           mkdir -p /home/sheen/.vscode-server
           echo persisted > /home/sheen/.vscode-server/state
           echo 中文测试 > /home/sheen/workspace/中文.txt
         '
+        test -O "$GITHUB_WORKSPACE/workspace/homes/$CONTAINER_NAME/.vscode-server/state"
+        test -O "$GITHUB_WORKSPACE/workspace/$CONTAINER_NAME/中文.txt"
         grep -Fx persisted "$GITHUB_WORKSPACE/workspace/homes/$CONTAINER_NAME/.vscode-server/state"
         grep -Fx 中文测试 "$GITHUB_WORKSPACE/workspace/$CONTAINER_NAME/中文.txt"
 
@@ -273,10 +252,10 @@ jobs:
         if [ "$BUILD_MODE" = "full" ]; then
           echo "Testing ZSH setup (full mode):"
           {
-            podman exec "$CONTAINER_NAME" which zsh || echo "ZSH binary not found"
-            podman exec -u sheen "$CONTAINER_NAME" bash -c 'echo $SHELL' || echo "Failed to check default shell"
-            podman exec -u sheen "$CONTAINER_NAME" zsh -c 'echo "ZSH works"' || echo "ZSH execution failed"
-            podman exec -u sheen "$CONTAINER_NAME" test -f /home/sheen/.zshrc && echo "ZSH config exists" || echo "ZSH config not found"
+            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which zsh || echo "ZSH binary not found"
+            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" bash -c 'echo $SHELL' || echo "Failed to check default shell"
+            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c 'echo "ZSH works"' || echo "ZSH execution failed"
+            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" test -f /home/sheen/.zshrc && echo "ZSH config exists" || echo "ZSH config not found"
           } > logs/shell_test.log 2>&1
           cat logs/shell_test.log
           
@@ -289,9 +268,9 @@ jobs:
         else
           echo "Testing Bash setup (minimal mode):"
           {
-            podman exec "$CONTAINER_NAME" which bash || echo "Bash binary not found"
-            podman exec -u sheen "$CONTAINER_NAME" bash -c 'echo "Bash works"' || echo "Bash execution failed"
-            podman exec "$CONTAINER_NAME" which zsh && echo "WARNING: ZSH found in minimal mode" || echo "ZSH correctly not installed"
+            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which bash || echo "Bash binary not found"
+            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" bash -c 'echo "Bash works"' || echo "Bash execution failed"
+            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which zsh && echo "WARNING: ZSH found in minimal mode" || echo "ZSH correctly not installed"
           } > logs/shell_test.log 2>&1
           cat logs/shell_test.log
           
@@ -313,10 +292,10 @@ jobs:
         # Test basic tools (available in all modes)
         echo "Testing development tools:"
         {
-          podman exec "$CONTAINER_NAME" which gcc || echo "gcc not found"
-          podman exec "$CONTAINER_NAME" which python3 || echo "python3 not found"
-          podman exec "$CONTAINER_NAME" which git || echo "git not found"
-          podman exec "$CONTAINER_NAME" which cmake || echo "cmake not found"
+          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which gcc || echo "gcc not found"
+          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which python3 || echo "python3 not found"
+          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which git || echo "git not found"
+          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which cmake || echo "cmake not found"
         } > logs/dev_tools.log 2>&1
         cat logs/dev_tools.log
         
@@ -324,14 +303,14 @@ jobs:
         if [ "$BUILD_MODE" = "full" ]; then
           echo "Testing LLVM/Clang installation (full mode):"
           {
-            podman exec "$CONTAINER_NAME" which clang || echo "clang not found in full mode"
-            podman exec "$CONTAINER_NAME" clang --version || echo "clang version check failed"
+            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which clang || echo "clang not found in full mode"
+            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" clang --version || echo "clang version check failed"
           } > logs/llvm.log 2>&1
           cat logs/llvm.log
         else
           echo "Testing LLVM/Clang absence (minimal mode):"
           {
-            podman exec "$CONTAINER_NAME" which clang && echo "WARNING: clang found in minimal mode" || echo "clang correctly not installed"
+            ./setup.sh -p podman --engine exec "$CONTAINER_NAME" which clang && echo "WARNING: clang found in minimal mode" || echo "clang correctly not installed"
           } > logs/llvm.log 2>&1
           cat logs/llvm.log
         fi
@@ -339,7 +318,7 @@ jobs:
         # Test for conda (only in full mode)
         if [ "$BUILD_MODE" = "full" ]; then
           echo "Testing conda installation (full mode):"
-          podman exec -u sheen "$CONTAINER_NAME" bash -c '[ -d "$HOME/miniconda3" ] && echo "Miniconda directory exists" || echo "Miniconda not installed"' > logs/conda.log 2>&1
+          ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" bash -c '[ -d "$HOME/miniconda3" ] && echo "Miniconda directory exists" || echo "Miniconda not installed"' > logs/conda.log 2>&1
         else
           echo "Skipping conda test (minimal mode)"
           echo "Conda not expected in minimal mode" > logs/conda.log
@@ -358,14 +337,14 @@ jobs:
           # Check if zsh helper functions are defined
           echo "Testing helper functions:"
           {
-            podman exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_omz' || echo "Helper install_omz not defined, but continuing"
-            podman exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_zsh_plugins' || echo "Helper install_zsh_plugins not defined, but continuing"
+            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_omz' || echo "Helper install_omz not defined, but continuing"
+            ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c 'type install_zsh_plugins' || echo "Helper install_zsh_plugins not defined, but continuing"
           } > logs/helper_functions.log 2>&1
           cat logs/helper_functions.log
           
           # Check if Oh My Zsh is installed
           echo "Checking Oh My Zsh installation:"
-          podman exec -u sheen "$CONTAINER_NAME" zsh -c '[ -d "$HOME/.oh-my-zsh" ] && echo "Oh My Zsh installed" || echo "Oh My Zsh not installed (using fallback)"' > logs/omz.log 2>&1
+          ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" zsh -c '[ -d "$HOME/.oh-my-zsh" ] && echo "Oh My Zsh installed" || echo "Oh My Zsh not installed (using fallback)"' > logs/omz.log 2>&1
           cat logs/omz.log
         else
           echo "Skipping helper function tests (minimal mode - no ZSH)"
@@ -385,12 +364,12 @@ jobs:
         {
           # Check SSH directory permissions
           echo "SSH directory permissions:"
-          podman exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/
-          podman exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/authorized_keys || echo "authorized_keys not found or not accessible"
+          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/
+          ./setup.sh -p podman --engine exec "$CONTAINER_NAME" stat -c "%a %n" /home/sheen/.ssh/authorized_keys || echo "authorized_keys not found or not accessible"
 
           # Check sudo access
           echo "Sudo access check:"
-          podman exec -u sheen "$CONTAINER_NAME" sudo -l || echo "Sudo verification failed but continuing"
+          ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" sudo -l || echo "Sudo verification failed but continuing"
         } > logs/security.log 2>&1
         cat logs/security.log
         
@@ -417,9 +396,9 @@ jobs:
           CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
           if [[ -n "$CONTAINER_NAME" ]]; then
             echo "Container: $CONTAINER_NAME" >> logs/combined.log
-            podman ps -a --filter "name=$CONTAINER_NAME" --format "{{.ID}} {{.Image}} {{.Status}}" >> logs/combined.log
-            podman inspect "$CONTAINER_NAME" --format "{{.State.Status}}" >> logs/combined.log
-            podman logs "$CONTAINER_NAME" >> logs/combined.log 2>&1 || echo "Failed to get container logs" >> logs/combined.log
+            ./setup.sh -p podman --engine ps -a --filter "name=$CONTAINER_NAME" --format "{{.ID}} {{.Image}} {{.Status}}" >> logs/combined.log 2>&1 || true
+            ./setup.sh -p podman --engine inspect --format "status={{.State.Status}} exit={{.State.ExitCode}}" "$CONTAINER_NAME" >> logs/combined.log 2>&1 || true
+            ./setup.sh -p podman --engine logs "$CONTAINER_NAME" >> logs/combined.log 2>&1 || echo "Failed to get container logs" >> logs/combined.log
           else
             echo "Container not created or name not captured" >> logs/combined.log
           fi
@@ -448,17 +427,17 @@ jobs:
         # Export container info for debugging (append if files already exist)
         if [ ! -f logs/container_info.txt ]; then
           echo "Container information:" > logs/container_info.txt
-          podman inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
+          ./setup.sh -p podman --engine inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
         fi
 
         if [ ! -f logs/container_logs.txt ]; then
           # Save container logs
-          podman logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
+          ./setup.sh -p podman --engine logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         fi
 
         # Add additional diagnostics
         echo "Podman info:" >> logs/container_info.txt
-        podman info >> logs/container_info.txt 2>&1 || true
+        ./setup.sh -p podman --engine info >> logs/container_info.txt 2>&1 || true
         
     - name: Upload artifacts on failure 
       if: failure() || env.FAILED == 'true'
@@ -486,9 +465,9 @@ jobs:
         
         # Verify cleanup
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        if podman ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+        if ./setup.sh -p podman --engine ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
           echo "Warning: Container wasn't removed by setup.sh, removing manually"
-          podman rm -f "$CONTAINER_NAME" || true
+          ./setup.sh -p podman --engine rm -f "$CONTAINER_NAME" || true
         fi
         
     - name: Show final disk usage
@@ -498,7 +477,7 @@ jobs:
         df -h
         
         echo "Podman images:"
-        podman images
+        ./setup.sh -p podman --engine images
 
         echo "Podman containers:"
-        podman ps -a
+        ./setup.sh -p podman --engine ps -a

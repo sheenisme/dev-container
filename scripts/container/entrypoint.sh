@@ -31,5 +31,9 @@ fi
 key=/var/lib/dev-container/ssh/ssh_host_ed25519_key
 mkdir -p /run/sshd /var/lib/dev-container/ssh
 if [[ ! -s $key ]]; then ssh-keygen -q -t ed25519 -N '' -f "$key"; fi
-exec /usr/sbin/sshd -D -e -h "$key" -o "AllowUsers=$user" -o PermitRootLogin=no \
+listen=()
+if [[ -n ${DEV_SSH_LISTEN:-} ]]; then
+    listen=(-o "ListenAddress=$DEV_SSH_LISTEN")
+fi
+exec /usr/sbin/sshd -D -e -h "$key" "${listen[@]}" -o "AllowUsers=$user" -o PermitRootLogin=no \
     -o 'AuthorizedKeysFile=.ssh/authorized_keys /run/dev-container.pub'

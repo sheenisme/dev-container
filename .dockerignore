@@ -1,4 +1,6 @@
 *
 !Dockerfile
-!docker/*.sh
+!scripts/container/*.sh
 !scripts/set_proxy.sh
+.runtime/
+workspace/

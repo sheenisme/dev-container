@@ -6,7 +6,8 @@
 
 # Exit on any error
 set -e
-project_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+project_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
+source "$project_dir/scripts/runtime.sh"
 
 # Operating System Configuration
 declare -A OS_CONFIGS=(
@@ -28,6 +29,8 @@ host_group_id=$(id -g)                            # Get current user group ID
 host_home_dir=$HOME
 container_runtime=""
 workspace_dir="$project_dir/workspace"
+storage=project
+storage_dir="$project_dir/.runtime"
 container_user_name=sheen
 ssh_bind_address=127.0.0.1
 ssh_host_port=2222
@@ -56,6 +59,8 @@ Options:
   -p, --container-runtime RUNTIME
                            docker or podman (prefer podman when installed)
   -w, --workspace-dir DIR  Host root for homes and code (default: $project_dir/workspace)
+      --storage MODE       project (default) or system (use existing service)
+      --storage-dir DIR    Private project storage base (default: $project_dir/.runtime)
   -a, --ssh-bind-address IP
                            SSH bind IP (default 127.0.0.1)
   -P, --ssh-host-port PORT SSH host port (default 2222, 0 for random)
@@ -76,10 +81,14 @@ Actions (choose one):
       --load FILE          Load a single-image archive and run it
       --push REF           Tag and publish the image to a registry
       --pull REF           Download a trusted image and run it
+      --engine CMD [ARGS]  Run a runtime command against the selected storage
+      --daemon-stop        Stop only the idle project Docker daemon
   -l, --list               List supported operating systems
   -h, --help               Show this help
 
-HTTP_PROXY and HTTPS_PROXY apply to build steps. Docker pulls use daemon settings.
+Project Docker runs a separate Linux dockerd as root, without modifying host
+bridges or firewall rules. It uses host networking with a dedicated SSH port.
+HTTP_PROXY and HTTPS_PROXY apply to build steps and new project Docker daemons.
 Example: $0 -p docker -o ubuntu2404 -m full -w /data/workspace -P 0
 EOF
 }
@@ -98,6 +107,15 @@ list_os_versions() {
 show_config() {
     log "Current Configuration:"
     echo "  Container runtime: $container_runtime"
+    echo "  Storage: $storage"
+    if [[ $storage == project ]]; then
+        echo "  Runtime data: $data_root"
+        echo "  Runtime temp: $runtime_dir/tmp"
+        if [[ $private_docker == true ]]; then
+            echo "  Docker socket: $docker_socket"
+            echo "  Docker network: host"
+        fi
+    fi
     echo "  OS version: $os_version"
     echo "  Base image: $base_image"
     echo "  Source region: $region"
@@ -116,38 +134,22 @@ show_config() {
     if [[ -n $https_proxy ]]; then echo "  HTTPS proxy configured"; fi
 }
 
-# Function to check container runtime availability
-check_container_runtime() {
-    if ! command -v "$container_runtime" &> /dev/null; then
-        error "Container runtime '$container_runtime' is not installed. Please install it first."
-        exit 1
-    fi
-
-    # Check if the runtime daemon is running
-    if ! "$container_runtime" info >/dev/null 2>&1; then
-        error "Container runtime '$container_runtime' is not running or not available."
-        exit 1
-    fi
-
-    log "Container runtime check passed: $container_runtime"
-}
-
 # A bind mount hides the image's dotfiles and Miniconda. Seed an empty home
 # once from a stopped container. Do not execute the image or overwrite user data.
 initialize_home() (
     set -e
     local seed="" staging=""
     cleanup_seed() {
-        if [[ -n $seed ]]; then "$container_runtime" rm -v "$seed" >/dev/null || warn "Could not remove seed container $seed"; fi
+        if [[ -n $seed ]]; then "${engine[@]}" rm -v "$seed" >/dev/null || warn "Could not remove seed container $seed"; fi
         if [[ -n $staging ]]; then rm -rf -- "$staging"; fi
     }
     trap cleanup_seed EXIT
 
     log "Initializing $container_home_dir from $image_name"
     staging=$(mktemp -d "$workspace_dir/homes/.init.XXXXXXXX")
-    seed=$("$container_runtime" create "$image_name")
+    seed=$("${engine[@]}" create "$image_name")
     [[ -n $seed ]] || die "Could not create the home initialization container"
-    "$container_runtime" cp "$seed:/home/$container_user_name/." "$staging"
+    "${engine[@]}" cp "$seed:/home/$container_user_name/." "$staging"
     [[ ! -L $staging/.ssh && ! -L $staging/workspace ]] || die "Unexpected symlink in image home"
     mkdir -p -- "$staging/workspace" "$staging/.ssh"
     chmod 700 "$staging" "$staging/.ssh"
@@ -181,7 +183,7 @@ ensure_workspace() {
 # FROM is resolved before any Dockerfile RUN instruction or build proxy can help.
 select_base_image() {
     local ref
-    local -a candidates=("$base_image") pull=("$container_runtime" pull)
+    local -a candidates=("$base_image") pull=("${engine[@]}" pull)
     if [ -z "$base_override" ]; then
         if [[ $base_image == docker.io/* ]]; then
             candidates+=("mirror.gcr.io/${base_image#docker.io/}")
@@ -193,7 +195,7 @@ select_base_image() {
     fi
 
     for ref in "${candidates[@]}"; do
-        if "$container_runtime" image inspect "$ref" >/dev/null 2>&1; then
+        if "${engine[@]}" image inspect "$ref" >/dev/null 2>&1; then
             log "Using cached base image: $ref"
             base_image=$ref
             return
@@ -244,7 +246,7 @@ build_image() {
     fi
 
     # Build container image
-    if "$container_runtime" build "${build_args[@]}" "$project_dir"; then
+    if "${engine[@]}" build "${build_args[@]}" "$project_dir"; then
         log "Container image built successfully"
     else
         error "Container build failed"
@@ -255,14 +257,14 @@ build_image() {
 # Function to run Docker container
 run_container() {
     local replace_existing=false
-    "$container_runtime" image inspect "$image_name" >/dev/null || die "Missing local image: $image_name"
+    "${engine[@]}" image inspect "$image_name" >/dev/null || die "Missing local image: $image_name"
     if [ -n "$ssh_key" ]; then
         [[ -f $ssh_key && -r $ssh_key ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$ssh_key" ||
             die "--ssh-key requires an OpenSSH public key file"
         ssh_key=$(realpath -- "$ssh_key")
     fi
     # Check if container with the same name already exists
-    if "$container_runtime" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
+    if "${engine[@]}" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
         warn "Container '$container_name' already exists."
         
         if [[ ${CI:-} != true ]]; then
@@ -279,9 +281,6 @@ run_container() {
 
     # Finish initialization before removing a previous container.
     ensure_workspace
-    if [[ $replace_existing == true ]]; then
-        "$container_runtime" rm -fv "$container_name" || die "Failed to remove container"
-    fi
     log "Running container: $container_name via $container_runtime"
 
     # SSH port publish rule
@@ -292,13 +291,19 @@ run_container() {
         ssh_publish_rule="${ssh_bind_address}:${ssh_host_port}:22"
     fi
 
-    # Run Docker container with proper arguments
+    # Podman maps the host owner of both bind mounts to the existing image user.
+    # Keep PID 1 as root so it can create host keys and start sshd.
+    local perms="$host_user_id:$host_group_id"
+    local -a user_args=()
+    if [[ $container_runtime == podman && $host_user_id != 0 ]]; then
+        perms=1000:1000
+        user_args=(--userns=keep-id:uid=1000,gid=1000 --user 0:0)
+    fi
     run_args=(
         -d --cap-add=SYS_PTRACE
         --name="$container_name"
         --hostname="$container_name"
-        -e "HOST_PERMS=$host_user_id:$host_group_id"
-        -p "$ssh_publish_rule"
+        "${user_args[@]}" -e "HOST_PERMS=$perms"
         --label "user=$container_user_name"
         --label "host_user=$host_user_name"
         --label "os_version=$os_version"
@@ -307,19 +312,40 @@ run_container() {
         -v "$container_workspace_dir:/home/$container_user_name/workspace"
     )
 
+    if [[ $private_docker == true ]]; then
+        local entrypoint="$project_dir/scripts/container/entrypoint.sh"
+        [[ -f $entrypoint && -x $entrypoint ]] || die "Missing or non-executable entrypoint: $entrypoint"
+        # With no Docker bridge, sshd must bind directly to the requested endpoint.
+        if [[ $ssh_host_port == 0 ]]; then
+            ssh_host_port=$(python3 - "$ssh_bind_address" <<'PYPORT'
+import socket, sys
+host = sys.argv[1].strip('[]')
+with socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET) as sock:
+    sock.bind((host, 0))
+    print(sock.getsockname()[1])
+PYPORT
+)
+        fi
+        log "Project Docker uses host networking. SSH will listen on $ssh_bind_address:$ssh_host_port"
+        # Use the project's listener settings even for older snapshots.
+        run_args+=(--network host --cap-drop=NET_RAW
+            --entrypoint /usr/local/bin/dev-container-entrypoint
+            -v "$entrypoint:/usr/local/bin/dev-container-entrypoint:ro"
+            -e "DEV_SSH_LISTEN=$ssh_bind_address:$ssh_host_port"
+            --label "devcontainer.ssh=$ssh_bind_address:$ssh_host_port")
+    else
+        run_args+=(-p "$ssh_publish_rule" -e DEV_SSH_LISTEN=)
+    fi
     if [ "$privileged" = true ]; then
         run_args+=(--privileged)
     fi
     if [ -n "$ssh_key" ]; then
         run_args+=(-v "$ssh_key:/run/dev-container.pub:ro")
     fi
-    if [ "$container_runtime" = podman ] && [ "$host_user_id" != 0 ]; then
-        run_args+=(--userns=keep-id --user 0:0)
-    fi
 
     # Add GPU support if the runtime can expose it
     if [ "$container_runtime" = "docker" ]; then
-        if command -v nvidia-docker &> /dev/null || "$container_runtime" info 2>/dev/null | grep -q nvidia; then
+        if "${engine[@]}" info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
             run_args+=(--runtime=nvidia --gpus all)
             log "GPU support enabled"
         fi
@@ -328,11 +354,17 @@ run_container() {
         log "GPU support enabled"
     fi
 
-    # Run the container
-    if "$container_runtime" run "${run_args[@]}" "$image_name"; then
+    # Do not remove an existing container until the replacement is configured.
+    if [[ $replace_existing == true ]]; then
+        "${engine[@]}" rm -fv "$container_name" || die "Failed to remove container"
+    fi
+    if "${engine[@]}" run "${run_args[@]}" "$image_name"; then
+        wait_for_sshd
         log "Container successfully created and started"
         if [[ -z $ssh_key ]]; then
-            log "To set a password for SSH and sudo: $container_runtime exec -it $container_name passwd $container_user_name"
+            printf '[INFO] Set the SSH and sudo password with: '
+            printf '%q ' "${engine[@]}" exec -it "$container_name" passwd "$container_user_name"
+            printf '\n'
         fi
     else
         error "Container run failed"
@@ -341,13 +373,29 @@ run_container() {
 
     # Display container information
     log "Container information:"
-    "$container_runtime" ps --filter "name=$container_name" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+    "${engine[@]}" ps --filter "name=$container_name" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+}
+
+wait_for_sshd() {
+    # A detached run can succeed before the entrypoint fails.
+    local attempt
+    for ((attempt=0; attempt<30; attempt++)); do
+        if "${engine[@]}" exec "$container_name" grep -qx sshd /proc/1/comm 2>/dev/null; then
+            return 0
+        fi
+        [[ $("${engine[@]}" inspect -f '{{.State.Running}}' "$container_name") == true ]] || break
+        sleep 1
+    done
+    error "SSH did not start in '$container_name'"
+    "${engine[@]}" inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}}' "$container_name" >&2 || true
+    "${engine[@]}" logs --tail 50 "$container_name" >&2 || true
+    return 1
 }
 
 # Function to query and display container IP
 query_ip() {
     # Check if container exists and is running
-    if ! "$container_runtime" ps --format '{{.Names}}' | grep -q "^${container_name}$"; then
+    if ! "${engine[@]}" ps --format '{{.Names}}' | grep -q "^${container_name}$"; then
         error "Container '$container_name' is not running"
         return 1
     fi
@@ -358,8 +406,12 @@ query_ip() {
     forwarded_host=""
     forwarded_port=""
 
-    container_ip=$("$container_runtime" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name" 2>/dev/null || true)
-    port_mapping=$("$container_runtime" port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
+    if [[ $private_docker == true ]]; then
+        port_mapping=$("${engine[@]}" inspect -f '{{index .Config.Labels "devcontainer.ssh"}}' "$container_name")
+    else
+        container_ip=$("${engine[@]}" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container_name" 2>/dev/null || true)
+        port_mapping=$("${engine[@]}" port "$container_name" 22/tcp 2>/dev/null | head -n 1 || true)
+    fi
     if [ -n "$port_mapping" ]; then
         forwarded_host=${port_mapping%:*}
         forwarded_host=${forwarded_host#\[}
@@ -369,7 +421,7 @@ query_ip() {
 
     if [ -n "$container_ip" ]; then
         log "Container IP: $container_ip"
-    else
+    elif [[ $private_docker != true ]]; then
         warn "Could not retrieve container IP address; fallback to SSH via forwarded host port"
     fi
 
@@ -381,16 +433,16 @@ query_ip() {
             ssh_target_host="$forwarded_host"
         fi
 
-        log "SSH port forwarding: ${forwarded_host:-0.0.0.0}:$forwarded_port -> container:22"
-        log "SSH command (port-forward): ssh -p $forwarded_port $container_user_name@$ssh_target_host"
+        log "SSH endpoint: ${forwarded_host:-0.0.0.0}:$forwarded_port"
+        log "SSH command: ssh -p $forwarded_port $container_user_name@$ssh_target_host"
     fi
 }
 
 # Function to stop and remove container
 stop_container() {
-    if "$container_runtime" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
+    if "${engine[@]}" ps -a --format '{{.Names}}' | grep -q "^${container_name}$"; then
         log "Stopping and removing container: $container_name"
-        "$container_runtime" rm -fv "$container_name"
+        "${engine[@]}" rm -fv "$container_name"
         log "Container removed successfully"
     else
         warn "Container '$container_name' does not exist"
@@ -405,7 +457,7 @@ validate_config() {
 # Use image metadata, never the source host's username or workspace path.
 use_portable_image() {
     local metadata source_os source_mode
-    metadata=$("$container_runtime" image inspect --format \
+    metadata=$("${engine[@]}" image inspect --format \
         '{{index .Config.Labels "devcontainer.os"}} {{index .Config.Labels "devcontainer.mode"}}' "$1")
     read -r source_os source_mode <<< "$metadata"
     [[ -n $source_os && -n $source_mode ]] || die "Missing dev-container labels. Rebuild the source image with this setup.sh."
@@ -425,7 +477,7 @@ save_image() {
     # Never truncate an existing archive, even if saving fails halfway through.
     [[ ! -e $file && ! -L $file ]] || die "Archive already exists: $file"
     tmp=$(mktemp -- "$file.XXXXXX")
-    if "$container_runtime" save "$ref" > "$tmp" && ln -T -- "$tmp" "$file"; then
+    if "${engine[@]}" save "$ref" > "$tmp" && ln -T -- "$tmp" "$file"; then
         rm -- "$tmp"
         log "Saved $ref to $file"
     else
@@ -436,7 +488,7 @@ save_image() {
 
 load_image() {
     local output ref
-    output=$("$container_runtime" load -i "$1")
+    output=$("${engine[@]}" load -i "$1")
     printf '%s\n' "$output"
     ref=$(sed -n 's/^Loaded image: //p' <<< "$output")
     [[ -n $ref && $ref != *$'\n'* && $ref != -* ]] || die "Expected a single tagged image from --save"
@@ -462,8 +514,14 @@ while (($#)); do
         -i|--ip) set_action ip ;;
         -c|--config) set_action config ;;
         --privileged) privileged=true ;;
+        --daemon-stop) set_action daemon-stop ;;
+        --engine)
+            set_action engine
+            shift
+            [[ $# -gt 0 && $1 != -* ]] || die "Expected --engine COMMAND [ARGS...]"
+            break ;;
         -o|--os|-m|--mode|-p|--container-runtime|-w|--workspace-dir|-a|--ssh-bind-address|-P|--ssh-host-port|\
-        --ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
+        --storage|--storage-dir|--ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
             [[ -n ${2:-} && $2 != -* ]] || die "Missing value for $1"
             case "$1" in
                 -o|--os) requested_os=$2; os_version=$2 ;;
@@ -472,6 +530,8 @@ while (($#)); do
                 -w|--workspace-dir) workspace_dir=$2 ;;
                 -a|--ssh-bind-address) ssh_bind_address=$2 ;;
                 -P|--ssh-host-port) ssh_host_port=$2 ;;
+                --storage) storage=$2 ;;
+                --storage-dir) storage_dir=$2 ;;
                 --ssh-key) ssh_key=$2 ;;
                 --region) region=$2 ;;
                 --base-image) base_override=$2 ;;
@@ -511,22 +571,29 @@ read -r base_image distro_name distro_version distro_codename <<< "${OS_CONFIGS[
 base_image=${base_override:-$base_image}
 image_name=${image_override:-dev_${os_version}_${build_mode}_${host_user_name}}
 container_name="dev_${os_version}_${build_mode}_${container_user_name}"
+[[ $storage == project || $storage == system ]] || die "Invalid storage: $storage"
+storage_dir=$(realpath -m -- "$storage_dir")
+[[ $storage_dir != *:* && $storage_dir != / ]] || die "Invalid storage directory"
+runtime_paths
 if [[ $action == config ]]; then show_config; exit 0; fi
-check_container_runtime
+if [[ $action == daemon-stop && $private_docker != true ]]; then die "--daemon-stop requires -p docker --storage project"; fi
+prepare_runtime
+if [[ $action == daemon-stop ]]; then exit 0; fi
+if [[ $action == engine ]]; then exec "${engine[@]}" "$@"; fi
 
 case $action in
     build) show_config; build_image ;;
     run) if [[ -n $image_override ]]; then use_portable_image "$image_name"; fi ;;
-    pull) "$container_runtime" pull "$target"; use_portable_image "$target" ;;
+    pull) "${engine[@]}" pull "$target"; use_portable_image "$target" ;;
     load) load_image "$target" ;;
     snapshot)
         warn "Snapshots exclude /home/$container_user_name and its workspace. Review system files for credentials before sharing."
-        "$container_runtime" commit "$container_name" "$target"
+        "${engine[@]}" commit "$container_name" "$target"
         exit 0 ;;
     save) save_image "$target"; exit 0 ;;
     push)
-        if [[ $image_name != "$target" ]]; then "$container_runtime" tag "$image_name" "$target"; fi
-        "$container_runtime" push "$target"
+        if [[ $image_name != "$target" ]]; then "${engine[@]}" tag "$image_name" "$target"; fi
+        "${engine[@]}" push "$target"
         exit 0 ;;
     ip) query_ip; exit 0 ;;
     stop) stop_container; exit 0 ;;

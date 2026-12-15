@@ -82,7 +82,7 @@ export HTTPS_PROXY="http://proxy.example.com:8080"
 ./setup.sh -b
 
 # 或者在容器内配置代理 / Or configure proxy inside container
-docker exec -it dev_ubuntu2204_full_sheen bash
+./setup.sh -p docker --engine exec -it dev_ubuntu2204_full_sheen bash
 cd ~/scripts
 ./set_proxy.sh -s http://proxy.example.com:8080
 ```
@@ -112,6 +112,7 @@ cd ~/scripts
 ```
 dev-container/
 ├── setup.sh
+├── .runtime/                         # 镜像、缓存和容器层 / Images, cache and layers
 └── workspace/
     ├── homes/
     │   └── dev_ubuntu2404_full_sheen/   # /home/sheen
@@ -166,7 +167,7 @@ The first start seeds the home from the image. Later runs preserve existing cont
 ./setup.sh -i
 
 # 默认镜像没有共享密码 / There is no shared password
-docker exec -it dev_ubuntu2204_full_sheen passwd sheen
+./setup.sh -p docker --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
 ssh -p 2222 sheen@127.0.0.1
 ```
 
@@ -204,7 +205,7 @@ Use one of the following on a compatible CPU with this version of the script. Co
 ./setup.sh -p docker -w /mnt/sg -r --image registry.example.com/team/dev:v1
 ```
 
-- 容器中的 `/home/sheen/workspace` 映射至 `/mnt/sg/dev_ubuntu2404_full_sheen`。主目录映射至 `/mnt/sg/homes/dev_ubuntu2404_full_sheen`。需单独同步项目和所需的个人配置。请勿将私钥发布到仓库。启动时根据新宿主机调整用户 UID/GID。宿主机为 root 时，容器用户使用 1000:1000，仅对新建目录设置归属。现有目录需确保用户有写权限。
+- 容器中的 `/home/sheen/workspace` 映射至 `/mnt/sg/dev_ubuntu2404_full_sheen`。主目录映射至 `/mnt/sg/homes/dev_ubuntu2404_full_sheen`。需单独同步项目和所需的个人配置。请勿将私钥发布到仓库。Rootless Podman 将宿主机用户映射至容器内的 1000:1000。普通 Docker 用户启动时根据宿主机调整 UID/GID。宿主机为 root 时，容器用户使用 1000:1000，仅对新建目录设置归属。现有目录需确保用户有写权限。
 - Sync selected home files privately to `/mnt/sg/homes/dev_ubuntu2404_full_sheen` and code to `/mnt/sg/dev_ubuntu2404_full_sheen`. The container mounts it at `/home/sheen/workspace`. The user adapts to host IDs at startup. For root hosts, sheen uses 1000:1000. Only new directories change ownership. Ensure existing directories are writable.
 - 直接分享构建镜像时，跳过快照并将 B 步的 `--image localhost/dev-personal:v1` 换成 `-o ubuntu2404 -m full`。镜像标签由新版脚本写入，旧镜像需先重新构建。
 - To share the original build, skip the snapshot and replace `--image localhost/dev-personal:v1` in step B with `-o ubuntu2404 -m full`. Rebuild older images once to add the required labels.

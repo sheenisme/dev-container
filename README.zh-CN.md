@@ -24,8 +24,8 @@ This repository provides a highly customizable development container environment
 
 - 默认优先使用 Podman
 - Docker 作为兼容备选方案，也支持显式指定
-- Podman 场景下，需要可用的 podman/rootless 配置
-- Docker 场景下，当前用户需加入 docker 用户组或具备 root 权限
+- Linux 上的 rootless Podman 将当前宿主机用户映射为容器内的 `sheen` (1000:1000)。在挂载目录中创建的文件归当前宿主机用户所有。
+- 项目独立 Docker 需要 Linux、root 权限和本机安装的 `dockerd`。普通用户可用本地 Podman。
 
 ### 运行时行为
 
@@ -39,9 +39,27 @@ This repository provides a highly customizable development container environment
 | `workspace/homes/dev_ubuntu2404_full_sheen/` | `/home/sheen` | 用户配置、`.ssh`、`.vscode-server`、Miniconda、缓存等 |
 | `workspace/dev_ubuntu2404_full_sheen/` | `/home/sheen/workspace` | 项目代码，保留原有的工作区目录结构 |
 
-首次启动时，脚本把镜像自带的用户环境复制到空的主目录。重建容器时会复用已有内容，`-s` 也会保留两个宿主机目录。更新镜像后，已有主目录不会被新镜像覆盖。需要全新环境时可指定另一个 `-w`。Docker 镜像、构建缓存、日志和其他未挂载路径仍由当前 Docker 服务管理。
+首次启动时，脚本把镜像自带的用户环境复制到空的主目录。重建容器时会复用已有内容，`-s` 也会保留两个宿主机目录。更新镜像后，已有主目录不会被新镜像覆盖。需要全新环境时可指定另一个 `-w`。
 
 默认 `workspace/` 已从 Git 和构建上下文中排除。请保护其中的 SSH 私钥。升级旧容器前，请先备份其未挂载的主目录文件。继续使用之前的 `-w` 路径即可沿用原项目代码。
+
+### 项目独立存储
+
+默认 `--storage project`。镜像、构建缓存、容器可写层和卷保存在 `setup.sh` 同级的 `.runtime/` 下。目录按运行时、机器标识和 UID 区分。临时下载也在该目录。套接字、锁和运行状态保存在本机短路径。Git 和镜像构建上下文都排除了 `.runtime/`。这里包含持久数据，请勿当作临时目录直接删除。
+
+```bash
+./setup.sh -p docker -c                    # 只查看配置，不启动服务
+./setup.sh -p docker --engine info         # 启动或复用本项目的 Docker
+./setup.sh -p docker --engine system df    # 查看本项目用量
+./setup.sh -p podman --engine system df    # 查看本项目 Podman 用量
+./setup.sh -p docker --daemon-stop         # 仅停止空闲的项目 Docker，保留数据
+```
+
+- `--storage-dir DIR` 可更改存储根目录。请指定一个专用目录，权限为 700。后续命令使用同一路径。`-w` 只管理主目录和代码。
+- Docker 使用独立的 Unix 套接字、配置和数据目录。不会自动迁移共享实例里的镜像，也不会回退到共享实例。显式指定 `--storage system` 才会使用现有客户端配置。直接调用 `docker` 或 `podman` 可能访问共享资源，请用 `--engine` 管理项目实例。Docker 官方将[多实例运行](https://docs.docker.com/reference/cli/dockerd/#run-multiple-daemons)标为实验性功能。
+- 为避免更改宿主机网桥和防火墙，项目 Docker 使用宿主机网络。SSH 默认仅监听 `127.0.0.1:2222`，`-P 0` 通过 Python 3 选择空闲端口。容器可访问宿主机本地服务，其他进程监听的端口也直接使用宿主机网络。仅运行可信镜像，注意端口冲突和对外监听地址。
+- 在 NFS 上，root 模式需要 `fuse-overlayfs` 和 `/dev/fuse`。不同存储服务器的能力有差异。[Rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode) 请用 `--storage-dir` 指向本地磁盘。
+- Ubuntu 的两种模式都在首次安装证书时安装 `apt-utils`。首次配置该包前可能仍有一条 debconf 延迟配置提示。
 
 ### Docker 与 Podman 对比
 
@@ -157,9 +175,9 @@ chmod +x setup.sh
 
 - 默认 `--region auto` 先检查本地缓存。以 Ubuntu 为例，缓存未命中时依次拉取 Docker Hub、[Google 缓存](https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images)、[DaoCloud](https://docs.daocloud.io/tf/community/mirror/)。有 `timeout` 时每个候选源最多等待 90 秒。镜像可能不齐全。只信任指定仓库时用 `--base-image`，并确保与 `-o` 匹配。
 - `--region cn` 优先使用国内源，`--region global` 不使用国内镜像。Dockerfile 为系统仓库、LLVM 和 Miniconda 配置了官方与清华源。部分资源仍需要访问上游，例如 LLVM 签名密钥和 GitHub。
-- `HTTP_PROXY` 和 `HTTPS_PROXY` 传给构建步骤。若 `FROM` 超时，检查 [Docker 守护进程代理](https://docs.docker.com/engine/daemon/proxy/)。脚本不会改写宿主机配置。
+- `HTTP_PROXY` 和 `HTTPS_PROXY` 传给构建步骤和新启动的项目 Docker 服务。若 `FROM` 超时，检查 [Docker 守护进程代理](https://docs.docker.com/engine/daemon/proxy/)。脚本不会改写宿主机配置。
 - 默认使用美国俄勒冈州（OR）的太平洋时间（`America/Los_Angeles`），自动切换夏令时。默认语言环境为 `en_US.UTF-8`，支持中文文件名和内容。可在容器中用 `LANG=zh_CN.UTF-8 date` 查看中文日期。
-- 镜像不带默认密码。启动时加 `--ssh-key "$HOME/.ssh/id_ed25519.pub"`，或运行 `docker exec -it dev_ubuntu2404_full_sheen passwd sheen` 为该容器设置 SSH 和 sudo 密码。按实际版本替换容器名。使用 `ssh -p 2222 sheen@127.0.0.1` 登录。
+- 镜像不带默认密码。启动时加 `--ssh-key "$HOME/.ssh/id_ed25519.pub"`，或运行 `./setup.sh -p docker --engine exec -it dev_ubuntu2404_full_sheen passwd sheen` 为该容器设置 SSH 和 sudo 密码。按实际版本替换容器名。使用 `ssh -p 2222 sheen@127.0.0.1` 登录。
 - 默认关闭特权模式。仅在确有需要时对可信镜像传入 `--privileged`。
 
 ### 在两台机器间迁移
@@ -189,7 +207,7 @@ docker login registry.example.com
 - **容器命名：** 容器名称基于操作系统版本和构建模式
   - 格式：`dev_<os_version>_<mode>_<username>`
   - 示例：`dev_ubuntu2204_full_sheen`
-- **SSH 支持：** 容器暴露 22 端口，可通过 SSH 访问
+- **SSH 支持：** 项目 Docker 直接监听指定端口，其他模式转发至容器 22 端口
 - **GPU 支持：** 如检测到 NVIDIA runtime 自动启用 GPU
 - **Shell：** ZSH（完整模式）或 Bash（精简模式）
 
@@ -200,53 +218,27 @@ docker login registry.example.com
 ### 容器管理
 
 ```shell
-# Podman 流程（默认）
-podman ps --filter "label=user=$container_user_name"
-podman start $container_name
-podman stop $container_name
-podman exec -it $container_name zsh
-podman logs $container_name
-podman rm -f $container_name
-
-# Docker 流程（可选，显式指定运行时）
-docker ps --filter "label=user=$container_user_name"
-docker start $container_name
-docker stop $container_name
-docker exec -it $container_name zsh
-docker logs $container_name
-docker rm -f $container_name
+container_name=dev_ubuntu2404_full_sheen
+container_user_name=sheen
+./setup.sh -p docker --engine ps -a
+./setup.sh -p docker --engine logs "$container_name"
+./setup.sh -p docker --engine exec -it -u sheen "$container_name" zsh
+./setup.sh -p docker --engine stop "$container_name"
+./setup.sh -p docker --engine start "$container_name"
+./setup.sh -p docker -o ubuntu2404 -i
+ssh -p 2222 sheen@127.0.0.1
 ```
 
-### SSH 连接
-
-```shell
-# 查询连接信息（优先显示 IP，同时输出 SSH 端口转发信息）
-./setup.sh -i
-
-# Podman 直连 IP 示例（当 IP 可用时）
-container_ip=$(podman inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
-echo "容器 IP: $container_ip"
-echo "SSH 连接命令: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
-
-# Podman 端口转发示例（IP 不可用时推荐）
-forwarded_port=$(podman port $container_name 22/tcp | head -n1 | awk -F: '{print $NF}')
-echo "SSH 连接命令: ssh -p $forwarded_port $container_user_name@127.0.0.1"
-
-# Docker SSH 示例
-container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
-echo "SSH 连接命令: ssh $container_user_name@$container_ip"
-```
-
-在很多 rootless Podman 环境中，容器直连 IP 可能不可见，这时请使用端口转发方式访问 SSH。
+使用 Podman 时，将 `-p docker` 改为 `-p podman`。
 
 ### 文件传输
 
 ```shell
 # 从主机复制文件到容器
-docker cp /path/to/local/file $container_name:/home/$container_user_name/
+./setup.sh -p docker --engine cp /path/to/local/file $container_name:/home/$container_user_name/
 
 # 从容器复制文件到主机
-docker cp $container_name:/home/$container_user_name/file /path/to/local/
+./setup.sh -p docker --engine cp $container_name:/home/$container_user_name/file /path/to/local/
 ```
 
 ---
@@ -329,8 +321,7 @@ install_zsh_plugins
 ### 常见问题
 
 1. **Docker 权限问题**
-   - 确保当前用户已加入 docker 组：`sudo usermod -aG docker $USER`
-   - 注销并重新登录以生效
+   - 独立 Docker 需要 root 权限。非 root 用户可选本机 Podman。使用 `--storage system` 时需有对应服务的访问权限。
 
 2. **网络连接问题**
    - 容器无法联网时，请尝试设置 HTTP/HTTPS 代理
@@ -338,12 +329,12 @@ install_zsh_plugins
    - 如果网络连接有问题，Oh My Zsh 和插件可能无法安装，但容器仍可正常工作
 
 3. **容器启动失败**
-   - 查看容器日志：`docker logs $container_name`
-   - 如尝试使用 GPU，请检查 GPU 支持：`docker info | grep -i runtime`
+   - 查看容器日志：`./setup.sh -p docker --engine logs $container_name`
+   - 如尝试使用 GPU，请检查 GPU 支持：`./setup.sh -p docker --engine info | grep -i runtime`
 
 4. **SSH 权限问题**
    - SSH 登录后如遇权限问题：
-     1. 先通过终端进入容器：`docker exec -it $container_name zsh`
+     1. 先通过终端进入容器：`./setup.sh -p docker --engine exec -it $container_name zsh`
      2. 使用 sudo 修改 SSH 目录权限：`sudo chmod -R 700 /home/$container_user_name/.ssh`
 
 5. **ZSH 配置问题**
@@ -356,7 +347,8 @@ install_zsh_plugins
 ## 🎨 个性化定制
 
 - 你可以根据开发需求自定义 `Dockerfile`，添加额外软件包或配置。
-- `scripts/` 目录下的脚本可扩展自动化流程。
+- Docker 和 Podman 共用 `Dockerfile` 和 `scripts/container/`。构建时由 `configure-sources.sh` 配置软件源，Ubuntu 镜像再用 `ubuntu-packages.sh` 安装软件包。容器启动时由 `entrypoint.sh` 处理用户映射并启动 SSH。
+- `setup.sh` 在宿主机上加载 `scripts/runtime.sh`，负责启动独立 Docker 服务或为本地 Podman 指定存储目录。用户代理工具保留在 `scripts/set_proxy.sh`。
 
 ---
 

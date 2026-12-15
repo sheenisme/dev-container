@@ -32,6 +32,13 @@ dev-container/
 ├── README.zh-CN.md              # Main documentation (Chinese)
 ├── Dockerfile                   # Container image configuration
 ├── setup.sh                     # Setup script
+├── scripts/
+│   ├── runtime.sh               # Host runtime and storage management
+│   ├── set_proxy.sh             # User proxy helper
+│   └── container/               # Shared by Docker and Podman
+│       ├── configure-sources.sh
+│       ├── ubuntu-packages.sh
+│       └── entrypoint.sh
 └── docs/                        # Additional documentation
     ├── README.md                # This file
     ├── EXAMPLES.md              # Configuration examples

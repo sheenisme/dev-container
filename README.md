@@ -24,8 +24,8 @@ A customized development container environment with pre-installed tools, designe
 
 - Podman is the default preferred runtime
 - Docker is also supported as a fallback or explicit runtime choice
-- For Podman: working Podman rootless setup or Podman machine
-- For Docker: user added to the docker group or root privileges
+- Rootless Podman on Linux maps your host account to `sheen` (1000:1000) inside the container. Files you create in the mounted directories belong to you on the host.
+- Project Docker requires Linux, root privileges and local `dockerd`. Non-root users can use local Podman.
 
 ### Runtime behavior
 
@@ -39,9 +39,27 @@ For example, `./setup.sh -p docker -o ubuntu2404 -m full` uses these paths.
 | `workspace/homes/dev_ubuntu2404_full_sheen/` | `/home/sheen` | Dotfiles, `.ssh`, `.vscode-server`, Miniconda and caches |
 | `workspace/dev_ubuntu2404_full_sheen/` | `/home/sheen/workspace` | Project code, retaining the previous layout |
 
-On first use the script copies the image's initial home into an empty host directory. Existing files survive container replacement and `-s`. Rebuilding the image leaves a populated home unchanged. Choose another `-w` for a fresh environment. The Docker daemon still stores images, build cache, logs and unmounted paths.
+On first use the script copies the image's initial home into an empty host directory. Existing files survive container replacement and `-s`. Rebuilding the image leaves a populated home unchanged. Choose another `-w` for a fresh environment.
 
 Git and the build context exclude the default `workspace/`. Protect private SSH keys stored there. Before replacing an older container, back up its unmounted home files. Use the previous `-w` root to keep using existing project code.
+
+### Project runtime storage
+
+The default `--storage project` stores images, build cache, writable layers, volumes and temporary downloads under `.runtime/` next to `setup.sh`. Each runtime, machine and UID gets a separate directory. Sockets, locks and live state use short local paths. Git and the build context exclude `.runtime/`. It holds persistent data, so avoid deleting it as temporary cache.
+
+```bash
+./setup.sh -p docker -c                    # Preview settings without starting a daemon
+./setup.sh -p docker --engine info         # Start or reuse project Docker
+./setup.sh -p docker --engine system df    # Inspect project Docker usage
+./setup.sh -p podman --engine system df    # Inspect project Podman usage
+./setup.sh -p docker --daemon-stop         # Stop idle project Docker and keep its data
+```
+
+- Choose a dedicated private directory (mode 700) with `--storage-dir DIR`. Use that path on subsequent commands. The `-w` option controls only home and code mounts.
+- Docker uses its own Unix socket, configuration and data root. Existing system images stay in their original store. Only `--storage system` selects the existing client configuration. Use `--engine` for project commands since bare Docker or Podman commands may target shared resources. Docker lists [running multiple daemons](https://docs.docker.com/reference/cli/dockerd/#run-multiple-daemons) as experimental.
+- Project Docker disables bridge and firewall management and uses host networking. SSH listens on `127.0.0.1:2222` by default. Use `-P 0` with Python 3 to pick a free port. Containers can reach host-local services and their own listeners use host ports directly. Use trusted images and check listening addresses and port conflicts.
+- On NFS, root mode requires `fuse-overlayfs` and `/dev/fuse`. Support varies by storage server. For [rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode), point `--storage-dir` at a local filesystem.
+- Both Ubuntu modes install `apt-utils` with the initial certificates. A debconf deferral message can still appear before that package is configured.
 
 ### Docker vs Podman
 
@@ -157,9 +175,9 @@ The runtime, workspace, SSH bind address and port are CLI options only. Their pr
 
 - `--region auto` checks the local cache first. For Ubuntu, pulls try Docker Hub, [Google's cache](https://docs.cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images) and [DaoCloud](https://docs.daocloud.io/tf/community/mirror/) in sequence. Each candidate gets 90 seconds when `timeout` is available. Mirrors may lack some tags. Use `--base-image` to restrict the build to a trusted base matching `-o`.
 - `--region cn` prefers Chinese mirrors. `--region global` skips them. The Dockerfile supports upstream and Tsinghua sources for system packages, LLVM and Miniconda. Some dependencies still require upstream access, including the LLVM signing key and GitHub.
-- `HTTP_PROXY` and `HTTPS_PROXY` apply to build steps. For a timeout at `FROM`, check the [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/). The script leaves host settings untouched.
+- `HTTP_PROXY` and `HTTPS_PROXY` apply to build steps and newly started project Docker daemons. For a timeout at `FROM`, check the [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/). The script leaves host settings untouched.
 - The default is Pacific time in Oregon (OR), USA (`America/Los_Angeles`), with automatic daylight saving adjustments. The `en_US.UTF-8` locale supports Chinese text and filenames. Try `LANG=zh_CN.UTF-8 date` for Chinese output.
-- Images ship without a shared password. Start with `--ssh-key "$HOME/.ssh/id_ed25519.pub"` or set an SSH and sudo password with `docker exec -it dev_ubuntu2404_full_sheen passwd sheen`. Adjust the name to your configuration. Connect with `ssh -p 2222 sheen@127.0.0.1`.
+- Images ship without a shared password. Start with `--ssh-key "$HOME/.ssh/id_ed25519.pub"` or set an SSH and sudo password with `./setup.sh -p docker --engine exec -it dev_ubuntu2404_full_sheen passwd sheen`. Adjust the name to your configuration. Connect with `ssh -p 2222 sheen@127.0.0.1`.
 - Privileged mode is off by default. Use `--privileged` only for trusted images that require it.
 
 ### Move between machines
@@ -189,7 +207,7 @@ Project code lives under `/data/sg/dev_ubuntu2404_full_sheen`, and the home unde
 - **Container naming:** Containers are named based on OS version and build mode
   - Format: `dev_<os_version>_<mode>_<username>`
   - Example: `dev_ubuntu2204_full_sheen`
-- **SSH enabled:** Port 22 is exposed for SSH access
+- **SSH enabled:** Project Docker binds the specified port directly. Other modes forward to port 22.
 - **GPU support:** Automatically enabled if NVIDIA runtime is available
 - **Shell:** ZSH (full mode) or Bash (minimal mode)
 
@@ -200,53 +218,27 @@ Project code lives under `/data/sg/dev_ubuntu2404_full_sheen`, and the home unde
 ### Container Management
 
 ```shell
-# Podman flow (default)
-podman ps --filter "label=user=$container_user_name"
-podman start $container_name
-podman stop $container_name
-podman exec -it $container_name zsh
-podman logs $container_name
-podman rm -f $container_name
-
-# Docker flow (optional, explicit runtime)
-docker ps --filter "label=user=$container_user_name"
-docker start $container_name
-docker stop $container_name
-docker exec -it $container_name zsh
-docker logs $container_name
-docker rm -f $container_name
+container_name=dev_ubuntu2404_full_sheen
+container_user_name=sheen
+./setup.sh -p docker --engine ps -a
+./setup.sh -p docker --engine logs "$container_name"
+./setup.sh -p docker --engine exec -it -u sheen "$container_name" zsh
+./setup.sh -p docker --engine stop "$container_name"
+./setup.sh -p docker --engine start "$container_name"
+./setup.sh -p docker -o ubuntu2404 -i
+ssh -p 2222 sheen@127.0.0.1
 ```
 
-### SSH Connection
-
-```shell
-# Query connectivity info (IP if available + forwarded SSH port)
-./setup.sh -i
-
-# Podman direct-IP SSH example (when IP is available)
-container_ip=$(podman inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
-echo "Container IP: $container_ip"
-echo "SSH command: ssh -o ProxyCommand='ssh cyclab-server \"podman unshare --rootless-netns nc %h %p\"' $container_user_name@$container_ip"
-
-# Podman port-forward SSH example (recommended fallback when IP is not available)
-forwarded_port=$(podman port $container_name 22/tcp | head -n1 | awk -F: '{print $NF}')
-echo "SSH command: ssh -p $forwarded_port $container_user_name@127.0.0.1"
-
-# Docker SSH example
-container_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $container_name)
-echo "SSH command: ssh $container_user_name@$container_ip"
-```
-
-In many rootless Podman environments, direct container IP may be unavailable. In that case, use forwarded SSH port access.
+For Podman, replace `-p docker` with `-p podman`.
 
 ### File Transfer
 
 ```shell
 # Copy files from host to container
-docker cp /path/to/local/file $container_name:/home/$container_user_name/
+./setup.sh -p docker --engine cp /path/to/local/file $container_name:/home/$container_user_name/
 
 # Copy files from container to host
-docker cp $container_name:/home/$container_user_name/file /path/to/local/
+./setup.sh -p docker --engine cp $container_name:/home/$container_user_name/file /path/to/local/
 ```
 
 ---
@@ -328,9 +320,8 @@ Includes:
 
 ### Common Issues
 
-1. **Docker permission issues**
-   - Ensure your user is in the docker group: `sudo usermod -aG docker $USER`
-   - Log out and log back in for changes to take effect
+1. **Docker permissions**
+   - Project Docker requires root. Non-root users can choose local Podman. System mode requires access to the selected service.
 
 2. **Network connectivity issues**
    - If the container can't access the internet, try setting HTTP/HTTPS proxies
@@ -338,12 +329,12 @@ Includes:
    - Oh My Zsh and plugins may not install if there's no internet connection, but the container will still work
 
 3. **Container startup failures**
-   - Check container logs: `docker logs $container_name`
-   - Verify GPU support if attempting to use it: `docker info | grep -i runtime`
+   - Check container logs: `./setup.sh -p docker --engine logs $container_name`
+   - Verify GPU support if attempting to use it: `./setup.sh -p docker --engine info | grep -i runtime`
 
 4. **SSH permission issues**
    - If you encounter permission problems after SSH login:
-     1. First login to the container via terminal: `docker exec -it $container_name zsh`
+     1. First login to the container via terminal: `./setup.sh -p docker --engine exec -it $container_name zsh`
      2. Then use sudo to modify home directory permissions: `sudo chmod -R 700 /home/$container_user_name/.ssh`
 
 5. **ZSH configuration issues**
@@ -356,7 +347,8 @@ Includes:
 ## 🎨 Customization
 
 - You can customize the `Dockerfile` to add additional packages or configurations based on your development needs.
-- Scripts in the `scripts/` directory can be extended for more automation.
+- Docker and Podman share the `Dockerfile` and `scripts/container/`. During builds, `configure-sources.sh` selects repositories and `ubuntu-packages.sh` installs Ubuntu packages. On startup, `entrypoint.sh` maps user IDs and starts SSH.
+- On the host, `setup.sh` loads `scripts/runtime.sh` to start a dedicated Docker daemon or select storage for local Podman. The user proxy helper lives at `scripts/set_proxy.sh`.
 
 ---
 

@@ -21,7 +21,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Oregon (OR), USA — Pacific time
 ENV TZ=America/Los_Angeles
-COPY docker/configure-sources.sh /usr/local/bin/configure-sources
+COPY scripts/container/configure-sources.sh /usr/local/bin/configure-sources
 RUN case "$SOURCE_REGION" in \
         auto) configure-sources global cn ;; \
         cn) configure-sources cn global ;; \
@@ -29,11 +29,11 @@ RUN case "$SOURCE_REGION" in \
         *) echo 'Invalid SOURCE_REGION' >&2; exit 1 ;; \
     esac
 
+COPY scripts/container/ubuntu-packages.sh /usr/local/bin/ubuntu-packages
+
 # Install essential tools
 RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    apt-get install -y \
-        software-properties-common gpg gnupg gnupg2 \
-        openssh-server sudo curl wget vim locales tzdata && rm -f /etc/ssh/ssh_host_*; \
+    ubuntu-packages essential && rm -f /etc/ssh/ssh_host_*; \
 elif [ "${DISTRO_NAME}" = "centos" ]; then \
     yum install -y \
         epel-release && \
@@ -46,7 +46,7 @@ fi
 # Install zsh only in full mode
 RUN if [ "${BUILD_MODE}" = "full" ]; then \
     if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-        apt install -y zsh; \
+        ubuntu-packages shell; \
     elif [ "${DISTRO_NAME}" = "centos" ]; then \
         yum install -y zsh; \
     fi; \
@@ -54,16 +54,7 @@ fi
 
 # Install additional tools
 RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    apt install -y \
-        locales \
-        tldr \
-        net-tools telnet iputils-ping \
-        unzip p7zip-full \
-        ffmpeg jq poppler-utils imagemagick \
-        ripgrep \
-        tmux \
-        git \
-        gettext; \
+    ubuntu-packages tools; \
 elif [ "${DISTRO_NAME}" = "centos" ]; then \
     yum install -y \
         net-tools telnet iputils \
@@ -75,31 +66,7 @@ fi
 
 # Install development tools
 RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    # Select libstdc++ version based on Ubuntu version
-    if [ "${DISTRO_VERSION}" = "20.04" ]; then \
-        LIBSTDCXX_PKG="libstdc++-9-dev"; \
-    elif [ "${DISTRO_VERSION}" = "22.04" ]; then \
-        LIBSTDCXX_PKG="libstdc++-12-dev"; \
-    elif [ "${DISTRO_VERSION}" = "24.04" ]; then \
-        LIBSTDCXX_PKG="libstdc++-13-dev"; \
-    else \
-        LIBSTDCXX_PKG="libstdc++-12-dev"; \
-    fi; \
-    apt install -y \
-        gcc \
-        g++ \
-        ${LIBSTDCXX_PKG} \
-        cmake \
-        make \
-        ninja-build \
-        automake \
-        autoconf \
-        libtool \
-        pkg-config \
-        libomp-dev \
-        libgmp-dev \
-        libyaml-dev \
-        libmpfr-dev; \
+    ubuntu-packages development; \
 elif [ "${DISTRO_NAME}" = "centos" ]; then \
     yum groupinstall -y "Development Tools" && \
     yum install -y \
@@ -122,20 +89,7 @@ fi
 
 # Install build essentials and Python
 RUN if [ "${DISTRO_NAME}" = "ubuntu" ]; then \
-    # Ubuntu 24.04 removed libncurses5/libtinfo5 compatibility packages
-    if [ "${DISTRO_VERSION}" = "24.04" ]; then \
-        NCURSES_PKG="libncurses-dev"; \
-        TINFO_PKG="libtinfo6"; \
-    else \
-        NCURSES_PKG="libncurses5"; \
-        TINFO_PKG="libtinfo5"; \
-    fi; \
-    apt install -y \
-        build-essential \
-        python3 python3-pip python3-dev \
-        libpython3-dev ${NCURSES_PKG} ${TINFO_PKG} libxml2-dev \
-        libopenblas-dev libffi-dev libssl-dev libjpeg-dev \
-        libboost-all-dev htop rsync; \
+    ubuntu-packages python; \
 elif [ "${DISTRO_NAME}" = "centos" ]; then \
     yum install -y \
         python3 python3-pip python3-devel \
@@ -325,7 +279,7 @@ elif [ -f /home/${USER_NAME}/.bashrc ]; then \
     chown root:root /etc/skel/.bashrc; \
 fi
 
-COPY docker/entrypoint.sh /usr/local/bin/dev-container-entrypoint
+COPY scripts/container/entrypoint.sh /usr/local/bin/dev-container-entrypoint
 VOLUME ["/var/lib/dev-container/ssh"]
 EXPOSE 22
 CMD ["/usr/local/bin/dev-container-entrypoint"]

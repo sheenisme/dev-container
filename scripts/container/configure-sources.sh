@@ -3,21 +3,26 @@ set -eu
 
 # Keep each attempt independent so a partial update cannot mix two mirrors.
 if [[ $DISTRO_NAME == ubuntu ]]; then
+    state=/usr/local/share/dev-container
+    mkdir -p "$state"
     files=(/etc/apt/sources.list)
     if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
         files+=(/etc/apt/sources.list.d/ubuntu.sources)
     fi
-    for file in "${files[@]}"; do cp "$file" "$file.orig"; done
-    printf '%s\n' 'Acquire::Retries "2";' 'Acquire::http::Timeout "15";' > /etc/apt/apt.conf.d/80dev-container
+    # Always switch from the original URLs, even when retrying after a CN build.
+    for file in "${files[@]}"; do
+        if [[ ! -f $state/${file##*/} ]]; then cp "$file" "$state/${file##*/}"; fi
+    done
+    printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' > /etc/apt/apt.conf.d/80dev-container
     for region in "$@"; do
         for file in "${files[@]}"; do
-            cp "$file.orig" "$file"
+            cp "$state/${file##*/}" "$file"
             if [[ $region == cn ]]; then
                 sed -Ei 's@(archive|security|ports)\.ubuntu\.com@mirrors.tuna.tsinghua.edu.cn@g' "$file"
             fi
         done
-        if apt-get -o APT::Update::Error-Mode=any update && apt-get install -y ca-certificates; then
-            for file in "${files[@]}"; do rm "$file.orig"; done
+        if apt-get -o APT::Update::Error-Mode=any update && apt-get install -y apt-utils ca-certificates; then
+            echo "$region" > "$state/apt-region"
             exit 0
         fi
         echo "APT mirror failed ($region)" >&2

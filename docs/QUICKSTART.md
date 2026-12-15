@@ -9,8 +9,8 @@
 ### Prerequisites
 - Podman preferred by default
 - Docker supported as fallback or explicit runtime
-- For Podman: working podman/rootless setup
-- For Docker: user in docker group or root access
+- For Podman: working local Podman setup
+- Project Docker needs Linux root and local dockerd. It uses host networking.
 
 ### Quick Start (3 Steps)
 
@@ -47,11 +47,11 @@ chmod +x setup.sh
 ```bash
 # Set a password on the default container or start with --ssh-key FILE.
 # For Docker replace podman with docker.
-podman exec -it dev_ubuntu2204_full_sheen passwd sheen
+./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
 ssh -p 2222 sheen@127.0.0.1
 ```
 
-Both the user home and project code persist under the repository’s `workspace/`. Use `./setup.sh -c` to preview both mounts.
+Both the user home and project code persist under the repository’s `workspace/`. Runtime data lives in `.runtime/`. Use `./setup.sh -c` to preview paths.
 
 ### What's the Difference?
 
@@ -95,8 +95,8 @@ Both the user home and project code persist under the repository’s `workspace/
 ### 前置条件
 - 默认优先使用 Podman
 - Docker 兼容支持，可按需显式指定
-- Podman 场景需具备可用的 rootless 或 machine 配置
-- Docker 场景下，用户在 docker 组或具有 root 权限
+- Podman 场景需具备可用的 本机 Podman 配置
+- 独立 Docker 需要 Linux root 权限和本机 dockerd，使用宿主机网络。
 
 ### 快速开始（3 步）
 
@@ -133,11 +133,11 @@ chmod +x setup.sh
 ```bash
 # 为默认容器设置密码，或在启动时传入 --ssh-key 公钥文件路径。
 # 使用 Docker 时将 podman 换为 docker。
-podman exec -it dev_ubuntu2204_full_sheen passwd sheen
+./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
 ssh -p 2222 sheen@127.0.0.1
 ```
 
-主目录和项目代码都会保存在仓库内的 `workspace/`。运行 `./setup.sh -c` 可查看两个挂载路径。
+主目录和项目代码都会保存在仓库内的 `workspace/`。运行时数据保存在 `.runtime/`，运行 `./setup.sh -c` 可查看路径。
 
 ### 有什么区别？
 
@@ -180,8 +180,8 @@ ssh -p 2222 sheen@127.0.0.1
 
 ### Permission Denied
 ```bash
-sudo usermod -aG docker $USER
-# Then logout and login again
+# Non-root Linux with local Podman / 非 root 用户可使用本机 Podman
+./setup.sh -p podman --engine info
 ```
 
 ### Container Already Exists

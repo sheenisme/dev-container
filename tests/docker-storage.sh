@@ -33,6 +33,7 @@ cat > "$tmp/dockerd" <<'DAEMON'
 set -eu
 for arg in "$@"; do
     case $arg in
+        --add-runtime=ascend=*) echo "$arg" > "$TRACE.ascend" ;;
         --data-root=*) root=${arg#*=} ;;
         --storage-driver=*) driver=${arg#*=} ;;
     esac
@@ -63,8 +64,10 @@ attempt() {
     start_project_docker > "$tmp/out" 2>&1
 }
 
+ascend_runtime_path() { echo /mock/ascend-docker-runtime; }
 # Reproduce a failed overlay2 start on a filesystem not recognized as network storage.
 attempt
+grep -Fxq -- "--add-runtime=ascend=/mock/ascend-docker-runtime" "$TRACE.ascend"
 [[ $(cat "$TRACE") == $'overlay2\nfuse-overlayfs' ]]
 if storage_driver=vfs start_project_docker > "$tmp/out" 2>&1; then exit 1; fi
 grep -q 'running with fuse-overlayfs' "$tmp/out"

@@ -74,6 +74,13 @@ existing_docker_driver() {
     printf '%s' "$driver"
 }
 
+ascend_runtime_path() {
+    local path
+    path=$(command -v ascend-docker-runtime || true)
+    if [[ -z $path ]]; then path=/usr/local/Ascend/Ascend-Docker-Runtime/ascend-docker-runtime; fi
+    if [[ -f $path && -x $path ]]; then printf '%s' "$path"; fi
+}
+
 start_project_docker() (
     # Serialize only startup. The background daemon must not inherit the lock.
     exec 9>"$run_dir/start.lock"
@@ -103,8 +110,9 @@ start_project_docker() (
         if [[ $network_fs == true ]]; then driver=fuse-overlayfs; fi
     fi
     # Use dockerd's own managed containerd and keep all persistent layers under data-root.
-    # Register an installed NVIDIA runtime only in this private daemon.
-    local nvidia_runtime
+    # Register installed accelerator runtimes only in this private daemon.
+    local nvidia_runtime ascend_binary
+    ascend_binary=$(ascend_runtime_path)
     nvidia_runtime=$(command -v nvidia-container-runtime || true)
     printf '%s\n' '{"features":{"containerd-snapshotter":false}}' > "$run_dir/daemon.json"
     local -a args=(
@@ -113,6 +121,7 @@ start_project_docker() (
         --host="unix://$docker_socket" --group=root
         --bridge=none --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false
     )
+    if [[ -n $ascend_binary ]]; then args+=("--add-runtime=ascend=$ascend_binary"); fi
     if [[ -n $nvidia_runtime ]]; then args+=("--add-runtime=nvidia=$nvidia_runtime"); fi
     while :; do
         if [[ $driver == fuse-overlayfs ]] && ! fuse_available; then

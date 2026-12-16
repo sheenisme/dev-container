@@ -11,11 +11,11 @@ done
 case ${1:-help} in
     help|-h|--help)
         echo 'dc [-p docker|podman] [--storage-dir DIR] [-w DIR] COMMAND'
-        echo 'Managed: doctor, envs, shell NAME, start NAME, stop NAME, restart NAME, components NAME, repair-tools NAME'
+        echo 'Managed: doctor, envs, shell NAME, start NAME, stop NAME, restart NAME, components NAME, check-cann NAME, check-ascend NAME, check-ascend-user NAME, repair-tools NAME'
         echo 'Other commands go directly to the engine. Use dc engine CMD for raw access.'
         echo 'Completion: source <(dc completion bash) or source <(dc completion zsh)' ;;
     completion)
-        words='doctor envs shell start stop restart components repair-tools ps images logs engine info'
+        words='doctor envs shell start stop restart components check-cann check-ascend check-ascend-user repair-tools ps images logs engine info'
         case ${2:-} in
             bash) echo "complete -W '$words' dc" ;;
             zsh) echo "compdef '_arguments \"1:command:($words)\"' dc" ;;
@@ -25,7 +25,7 @@ case ${1:-help} in
         action=$1; shift
         if [[ $action == envs ]]; then action=list-envs; fi
         exec "$root/setup.sh" "${args[@]}" "--$action" "$@" ;;
-    shell|start|stop|restart|components|repair-tools)
+    shell|start|stop|restart|components|check-cann|check-ascend|check-ascend-user|repair-tools)
         [[ $# == 2 ]] || { echo "Usage: dc $1 NAME" >&2; exit 2; }
         action=$1
         if [[ $action == stop ]]; then action=halt; fi

@@ -1,8 +1,22 @@
 #!/bin/bash
 set -eu
 
-if [[ ${DEV_ASCEND:-} == 1 ]]; then
-    printf '%s\n' /usr/local/Ascend/driver/lib64/{driver,common} /usr/local/dcmi > /etc/ld.so.conf.d/dev-ascend.conf
+if [[ ${DEV_ASCEND:-} == 1 || ${DEV_CANN:-} == 1 ]]; then
+    printf '%s\n' /usr/local/Ascend/driver/lib64{,/driver,/common} /usr/local/dcmi > /etc/ld.so.conf.d/dev-ascend.conf
+    if [[ ${DEV_CANN:-} == 1 ]]; then
+        echo /usr/local/Ascend/ascend-toolkit/latest/lib64 >> /etc/ld.so.conf.d/dev-ascend.conf
+        # Login shells do not inherit sshd's environment. Never edit the mounted home.
+        cat > /etc/profile.d/dev-cann.sh <<'PROFILE'
+if [ -r /usr/local/Ascend/ascend-toolkit/set_env.sh ]; then
+    . /usr/local/Ascend/ascend-toolkit/set_env.sh
+fi
+PROFILE
+        for rc in /etc/zsh/zprofile /etc/zprofile; do
+            if [[ -f $rc ]] && ! grep -Fq '/etc/profile.d/dev-cann.sh' "$rc"; then
+                printf '\n. /etc/profile.d/dev-cann.sh\n' >> "$rc"
+            fi
+        done
+    fi
     ldconfig -X
 fi
 

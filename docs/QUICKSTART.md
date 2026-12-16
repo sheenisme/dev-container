@@ -23,6 +23,8 @@ chmod +x setup.sh
 
 #### 2. Build and Run (Choose One)
 
+Preview with `./setup.sh -c`. New containers default to privileged mode, including on CPU-only hosts. Use trusted images only. CANN, NVIDIA and a unique valid public key in `~/.ssh/*.pub` are detected automatically. To disable these defaults pass `--no-privileged --ascend none --cann none --gpu none --ssh-key none`.
+
 **Default (Ubuntu 22.04, Full Mode - Recommended)**
 ```bash
 ./setup.sh
@@ -45,9 +47,9 @@ chmod +x setup.sh
 
 #### 3. Connect via SSH
 ```bash
-# Set a password on the default container or start with --ssh-key FILE.
+# Optional password for sudo or login without a key.
 # For Docker replace podman with docker.
-./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
+# ./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
 ssh -p 2222 sheen@127.0.0.1
 ```
 
@@ -109,6 +111,8 @@ chmod +x setup.sh
 
 #### 2. 构建并运行（选择一个）
 
+先用 `./setup.sh -c` 预览。新建容器默认开启特权，包括纯 CPU 环境。仅使用可信镜像。脚本自动检测 Ascend、CANN、NVIDIA 和 `~/.ssh/*.pub` 中的唯一有效公钥。可传 `--no-privileged --ascend none --cann none --gpu none --ssh-key none` 全部关闭。
+
 **默认配置（Ubuntu 22.04，完整模式 - 推荐）**
 ```bash
 ./setup.sh
@@ -131,9 +135,9 @@ chmod +x setup.sh
 
 #### 3. 通过 SSH 连接
 ```bash
-# 为默认容器设置密码，或在启动时传入 --ssh-key 公钥文件路径。
+# 可选，为 sudo 或无密钥登录设置密码。
 # 使用 Docker 时将 podman 换为 docker。
-./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
+# ./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
 ssh -p 2222 sheen@127.0.0.1
 ```
 

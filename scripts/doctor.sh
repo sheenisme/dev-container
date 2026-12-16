@@ -50,6 +50,8 @@ doctor() {
     log "Workspace: $workspace_dir"
     [[ -w $path ]] || warn "Workspace parent is not writable"
     df -h "$path"
+    if [[ -n $(ascend_runtime_path) ]]; then log "Ascend Docker Runtime installed: $(ascend_runtime_path)"; fi
+    if cann_available; then log "Host CANN development toolkit available"; else log "Host CANN toolkit not detected"; fi
     available=$(ascend_inventory | paste -sd, -)
     log "Ascend IDs: ${available:-none}"
     if [[ -n $available ]]; then

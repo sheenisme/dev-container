@@ -197,9 +197,9 @@ FAIL_SAVE=1 reject -p docker --save "$tmp/partial.tar"
 [[ ! -e "$tmp/partial.tar" ]]
 has "save dev_ubuntu2204_full_$(whoami):latest"
 grep -qx archive "$tmp/env.tar"
-system_setup -p docker --load "$tmp/env.tar" -w "$tmp/three" > /dev/null
+system_setup -p docker --no-privileged --load "$tmp/env.tar" -w "$tmp/three" > /dev/null
 system_setup -p docker --image localhost/snapshot:v1 --push registry.example.com/team/dev:v1
-SUCCESS=registry.example.com/team/dev:v1 system_setup -p docker -w "$tmp/four" -P 2300 --pull registry.example.com/team/dev:v1 >/dev/null
+SUCCESS=registry.example.com/team/dev:v1 system_setup -p docker --no-privileged -w "$tmp/four" -P 2300 --pull registry.example.com/team/dev:v1 >/dev/null
 has "docker commit $OLD_ID localhost/snapshot:v1"
 has 'docker save localhost/snapshot:v1'
 has "$tmp/three/dev_ubuntu2404_full_sheen:/home/sheen/workspace"
@@ -216,7 +216,7 @@ reject -p docker -o ubuntu2204 --load "$tmp/env.tar"
 reject -p docker --pull registry.example.com/team/unreachable:v1
 absent 'docker create --cap-add'
 : > "$TRACE"
-echo 'ssh-ed25519 AAAAexample' > "$tmp/key.pub"
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
 system_setup -p podman --image localhost/snapshot:v1 -r -w "$tmp/five" -a ::1 -P 0 --ssh-key "$tmp/key.pub" > /dev/null
 has "$tmp/key.pub:/run/dev-container.pub:ro"
 has '-p [::1]::22'
@@ -264,6 +264,17 @@ absent "docker start $OLD_ID"
 system_setup "${managed[@]}" --replace -r >/dev/null
 has "docker rm -v $OLD_ID"
 absent "docker start $OLD_ID"
+mkdir -p "$tmp/.ssh"
+cp "$tmp/key.pub" "$tmp/.ssh/nonstandard name.pub"
+: > "$TRACE"
+system_setup "${managed[@]}" --add-ssh-key auto >/dev/null
+has "docker exec -i -u sheen $OLD_ID /usr/bin/python3 -I -c"
+absent 'docker build'
+absent 'docker restart'
+absent 'docker rm'
+reject "${managed[@]}" --add-ssh-key "$tmp/key"
+reject "${managed[@]}" --ssh-key auto --start
+reject "${managed[@]}" -w "$tmp/wrong-home" --add-ssh-key auto
 system_setup "${managed[@]}" --halt >/dev/null
 system_setup "${managed[@]}" --restart >/dev/null
 system_setup "${managed[@]}" -s >/dev/null
@@ -275,6 +286,20 @@ TAG_ID=$OLD_ID reject -p docker -w "$tmp/five" --name "$EXISTING" --push repo/ot
 : > "$TRACE"
 reject "${managed[@]}" -b </dev/null
 absent 'docker build'
+for check in check-cann check-ascend-user check-ascend check-ascend-root; do
+    : > "$TRACE"
+    system_setup "${managed[@]}" "--$check" >/dev/null
+    case $check in
+        check-cann|check-ascend-user) expected=sheen ;;
+        *) expected=0 ;;
+    esac
+    has "docker exec -i -u $expected $OLD_ID timeout 90 bash -ec"
+    [[ $(grep -c '^docker exec ' "$TRACE") == 1 ]]
+    if [[ $check == check-cann ]]; then has ' check-cann'; else has ' check-ascend'; fi
+    absent ' check-ascend-root'
+    absent ' check-ascend-user'
+    absent '--privileged'
+done
 unset EXISTING
 reject -p docker --name '../foo' -c
 reject -p docker --name homes -c
@@ -284,15 +309,27 @@ reject -p docker --device /dev/does-not-exist -b -w "$tmp/unavailable"
 reject -p docker --ascend 99999 -b -w "$tmp/unavailable"
 absent 'docker build'
 [[ ! -d $tmp/unavailable ]]
-system_setup -p docker --device /dev/null --device /dev/zero -m slim -w "$tmp/slim" -r >/dev/null
+system_setup -p docker --ascend none --cann none --gpu none --ssh-key none --device /dev/null --device /dev/zero -m slim -w "$tmp/slim" -r >/dev/null
 has '--device /dev/null --device /dev/zero'
+has ' --privileged '
+absent '/run/dev-container.pub'
+absent 'DEV_CANN=1'
+: > "$TRACE"
+NVIDIA=yes system_setup -p docker --ascend none --no-privileged -m slim -w "$tmp/slim" -r >/dev/null
+has '--gpus all'
+has "$tmp/.ssh/nonstandard name.pub:/run/dev-container.pub:ro"
+absent '--privileged'
+: > "$TRACE"
+system_setup -p docker --privileged -m slim -w "$tmp/slim" -r >/dev/null
+has ' --privileged '
 ./setup.sh --install-cli >/dev/null
 (cd / && "$HOME/.local/bin/dc" --storage system ps)
 has 'docker ps'
 reject -p docker --gpu all -w "$tmp/gpu" -r
 : > "$TRACE"
-NVIDIA=yes system_setup -p docker --gpu 0,2 --name gpu-train -w "$tmp/exp" -r >/dev/null
+NVIDIA=yes system_setup -p docker --ascend none --gpu 0,2 --name gpu-train -w "$tmp/exp" -r >/dev/null
 has '--name=gpu-train'
+has ' --privileged '
 has '-p 127.0.0.1::22'
 has '--gpus "device=0,2"'
 has "$tmp/exp/homes/gpu-train:/home/sheen"

@@ -358,7 +358,15 @@ jobs:
         envctl() { ./setup.sh -p podman -o ubuntu2404 -m minimal -P 0 "$@"; }
         if envctl -w "$RUNNER_TEMP/wrong-workspace" -s; then exit 1; fi
         envctl --list-envs | grep -F "$name"
-        envctl --replace --ssh-key "$RUNNER_TEMP/dev-container-key.pub" -r
+        envctl --replace --ssh-key none -r
+        cp "$RUNNER_TEMP/dev-container-key.pub" "$RUNNER_TEMP/arbitrary public key"
+        envctl --add-ssh-key "$RUNNER_TEMP/arbitrary public key"
+        envctl --add-ssh-key "$RUNNER_TEMP/arbitrary public key"
+        test "$(wc -l < "$GITHUB_WORKSPACE/workspace/homes/$name/.ssh/authorized_keys")" -eq 1
+        endpoint=$(envctl --engine port "$name" 22/tcp | head -1)
+        timeout 45 ssh -i "$RUNNER_TEMP/dev-container-key" -o BatchMode=yes -o IdentitiesOnly=yes \
+          -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUNNER_TEMP/repaired-hosts" \
+          -p "${endpoint##*:}" sheen@127.0.0.1 'test "$(id -un)" = sheen'
         envctl --engine exec -u sheen "$name" grep -Fx persisted /home/sheen/.vscode-server/state
         envctl --engine exec "$name" touch /opt/snapshot-test
         envctl --snapshot localhost/check:ci

@@ -18,14 +18,18 @@ if [[ $action == repair-tools ]]; then
     install-zsh-extras
     if [[ ! -e $HOME/miniconda3 ]]; then install-conda || echo "Conda installation failed" >&2; fi
 fi
-echo "Component report ($mode)"
+echo "Component report ($mode) as $(id -un) (UID $EUID)"
+if [[ ${DEV_CANN:-} == 1 || ${DEV_ASCEND:-} == 1 ]]; then
+    report "CANN headers" test -r "${ASCEND_TOOLKIT_HOME:-/usr/local/Ascend/ascend-toolkit/latest}/include/acl/acl.h"
+    report "CANN runtime" test -r "${ASCEND_TOOLKIT_HOME:-/usr/local/Ascend/ascend-toolkit/latest}/lib64/libascendcl.so"
+fi
 if [[ ${DEV_ASCEND:-} == 1 ]]; then
     if ! command -v npu-smi >/dev/null; then
         echo "Ascend: npu-smi unavailable. Check the host driver installation."
     elif result=$(timeout 15 npu-smi info 2>&1); then
         echo "Ascend: npu-smi info succeeded"
     elif [[ $result == *-8020* ]]; then
-        echo "Ascend: devices mounted but busy (-8020). Check host allocation and /proc/uda/namespace_node."
+        echo "Ascend: npu-smi failed for $(id -un) (-8020). Check user access and host device allocation."
     else
         echo "Ascend: npu-smi info failed. Check device permissions and driver compatibility."
     fi

@@ -15,13 +15,16 @@ version=$(cat "$project_dir/VERSION")
 env_name=""
 replace=false
 dry_run=false
-gpu=none
-ascend=none
+gpu=auto
+ascend=auto
+ascend_runtime=auto
+cann=auto
 devices=()
 strict_tools=false
 check_network=false
 source "$project_dir/scripts/devices.sh"
 source "$project_dir/scripts/doctor.sh"
+source "$project_dir/scripts/ssh-keys.sh"
 
 # Operating System Configuration
 declare -A OS_CONFIGS=(
@@ -54,7 +57,7 @@ base_override=""
 image_override=""
 ssh_key=""
 ssh_loginuid=auto
-privileged=false
+privileged=true
 
 # Network and proxy configuration (set if needed)
 http_proxy="${HTTP_PROXY:-${http_proxy:-}}"                       # Use env var or empty
@@ -76,8 +79,14 @@ Options:
                            docker or podman (prefer podman when installed)
       --name NAME          Environment name, with separate home, code and image tag
       --replace            Replace an owned container without prompting, with rollback
-      --gpu SELECTOR       none (default), auto, all or comma-separated NVIDIA indices
-      --ascend SELECTOR    none (default), auto, all or Ascend IDs such as 0,2
+      --gpu SELECTOR       auto (default), none, all or comma-separated NVIDIA indices
+      --ascend SELECTOR    auto (default), none, all or Ascend IDs such as 0,2
+      --ascend-runtime MODE auto, native or manual (auto uses manual for privileged Docker)
+      --cann MODE           auto (mount host CANN if installed), host (require) or none
+      --check-cann          Compile and link the sample without accessing a device
+      --check-ascend        Run ACLNN vector addition as container root (trusted environments only)
+      --check-ascend-root   Alias for --check-ascend
+      --check-ascend-user   Run the same test as the development user without sudo
       --device /dev/PATH   Pass a local device node (repeatable)
       --strict-tools       Require Full components when building
       --doctor             Offline host diagnostics (add --check-network for HTTP probes)
@@ -93,12 +102,16 @@ Options:
   -a, --ssh-bind-address IP
                            SSH bind IP (default 127.0.0.1)
   -P, --ssh-host-port PORT SSH host port (default 2222, 0 for random)
-      --ssh-key FILE       Mount an SSH public key for sheen
+      --ssh-key FILE|auto|none
+                           Default: auto-select a unique ~/.ssh/*.pub, or specify FILE or none
+      --add-ssh-key FILE|auto
+                           Authorize a key in a running environment without rebuilding
       --ssh-loginuid MODE  auto (probe inherited audit IDs) or strict (keep required PAM rule)
       --region REGION      auto (global then China), global or cn (China first)
       --base-image REF     Use only this base image, including a private mirror or digest
       --image REF          Local source image for -r, --push or --save
-      --privileged         Enable privileged container access (trusted images only)
+      --privileged         Enable privileged container access (default, trusted images only)
+      --no-privileged      Disable privileged mode for any device configuration
 
 Actions (choose one):
   -b, --build              Build, run and show SSH information (default)
@@ -169,8 +182,10 @@ show_config() {
     echo "  SSH loginuid: $ssh_loginuid"
     echo "  Image name: $image_name"
     echo "  Container name: $container_name"
+    echo "  SSH public key mount: ${ssh_key:-none}"
     echo "  NVIDIA GPUs: $gpu"
-    echo "  Ascend NPUs: $ascend"
+    echo "  Privileged container: $privileged"
+    echo "  Ascend NPUs: $ascend (runtime $ascend_runtime, CANN $cann)"
     echo "  Other devices: ${devices[*]:-none}"
     echo "  Container user: $container_user_name"
     if [[ -n $http_proxy ]]; then echo "  HTTP proxy configured"; fi
@@ -307,11 +322,6 @@ build_image() {
 run_container() {
     local current_id label image_id=${resolved_id:-}
 
-    if [ -n "$ssh_key" ]; then
-        [[ -f $ssh_key && -r $ssh_key ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$ssh_key" ||
-            die "--ssh-key requires an OpenSSH public key file"
-        ssh_key=$(realpath -- "$ssh_key")
-    fi
     lookup_container
     if [[ -n $current_id && $replace != true ]]; then
         [[ -t 0 ]] || die "Environment exists. Use --replace to replace it or --name for a new one."
@@ -407,6 +417,9 @@ PYPORT
         "${engine[@]}" exec -u "$container_user_name" "$container_name" dev-components "$build_mode" || warn "Component report unavailable"
     fi
     if [[ -z $ssh_key ]]; then
+        if [[ ! -s $container_home_dir/.ssh/authorized_keys ]]; then
+            warn "No SSH key supplied. Use --add-ssh-key FILE (or auto) with the same environment options."
+        fi
         printf '[INFO] Set the SSH and sudo password with: '
         printf '%q ' "${engine[@]}" exec -it "$container_name" passwd "$container_user_name"
         printf '\n'
@@ -580,13 +593,14 @@ while (($#)); do
         -c|--config) set_action config ;;
         --version) echo "V$version"; exit 0 ;;
         --replace) replace=true ;;
-        --doctor|--install-cli|--components|--repair-tools) set_action "${1#--}" ;;
+        --check-cann|--check-ascend|--check-ascend-root|--check-ascend-user|--doctor|--install-cli|--components|--repair-tools) set_action "${1#--}" ;;
         --check-network) check_network=true ;;
         --strict-tools) strict_tools=true ;;
         --dry-run) dry_run=true ;;
         --list-envs|--list-images|--disk-usage|--clean-cache|--start|--halt|--restart|--shell|--logs)
             set_action "${1#--}" ;;
         --privileged) privileged=true ;;
+        --no-privileged) privileged=false ;;
         --daemon-stop) set_action daemon-stop ;;
         --engine)
             set_action engine
@@ -594,7 +608,7 @@ while (($#)); do
             [[ $# -gt 0 && $1 != -* ]] || die "Expected --engine COMMAND [ARGS...]"
             break ;;
         -o|--os|-m|--mode|-p|--container-runtime|-w|--workspace-dir|-a|--ssh-bind-address|-P|--ssh-host-port|\
-        --name|--gpu|--ascend|--device|--storage|--storage-dir|--storage-driver|--ssh-key|--ssh-loginuid|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
+        --name|--gpu|--ascend|--ascend-runtime|--cann|--device|--storage|--storage-dir|--storage-driver|--ssh-key|--add-ssh-key|--ssh-loginuid|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
             [[ -n ${2:-} && $2 != -* ]] || die "Missing value for $1"
             case "$1" in
                 -o|--os) requested_os=$2; os_version=$2 ;;
@@ -606,6 +620,8 @@ while (($#)); do
                 --name) env_name=$2 ;;
                 --gpu) gpu=$2 ;;
                 --ascend) ascend=$2 ;;
+                --ascend-runtime) ascend_runtime=$2 ;;
+                --cann) cann=$2 ;;
                 --device) devices+=("$2") ;;
                 --storage) storage=$2 ;;
                 --storage-dir) storage_dir=$2 ;;
@@ -628,6 +644,12 @@ while (($#)); do
 done
 
 action=${action:-build}
+if [[ -n $ssh_key ]]; then
+    case $action in
+        build|run|pull|load|config) ;;
+        *) die "--ssh-key applies at creation. Use --add-ssh-key FILE for an existing environment." ;;
+    esac
+fi
 [[ $ssh_loginuid == auto || $ssh_loginuid == strict ]] || die "Invalid --ssh-loginuid mode"
 if [[ ${loginuid_requested:-} == true ]]; then
     case $action in
@@ -638,6 +660,11 @@ fi
 if [[ -n $env_name ]]; then
     [[ $env_name =~ ^[a-z0-9][a-z0-9_-]{0,62}$ && $env_name != homes ]] || die "Invalid environment name"
     if [[ -z ${port_requested:-} ]]; then ssh_host_port=0; fi
+fi
+[[ $ascend_runtime =~ ^(auto|native|manual)$ ]] || die "Invalid Ascend runtime"
+[[ $cann =~ ^(auto|host|none)$ ]] || die "Invalid CANN mode"
+if [[ $ascend == none && $ascend_runtime != auto ]]; then
+    die "Select devices with --ascend first"
 fi
 [[ $ascend =~ ^(none|auto|all|[0-9]+(,[0-9]+)*)$ ]] || die "Invalid Ascend selector"
 [[ $strict_tools == false || ( $action == build && $build_mode == full ) ]] || die "--strict-tools requires a full build"
@@ -682,6 +709,21 @@ if [[ -n $storage_driver && $private_docker != true ]]; then
     die "--storage-driver requires -p docker --storage project"
 fi
 storage_driver=${storage_driver:-auto}
+# Never change credentials or device settings during ordinary management.
+case $action in
+    build|run|pull|load|config)
+        resolve_device_defaults
+        if [[ $privileged == true && $action != config ]]; then
+            warn "Privileged container enabled. Use trusted images only. Device selection does not isolate host devices. Disable with --no-privileged."
+        fi
+        case $ssh_key in
+            none) ssh_key="" ;;
+            "") ssh_key=auto; resolve_public_key optional ;;
+            *) resolve_public_key ;;
+        esac
+        ;;
+    add-ssh-key) ssh_key=$target; resolve_public_key ;;
+esac
 if [[ $action == config ]]; then show_config; exit 0; fi
 if [[ $action == daemon-stop && $private_docker != true ]]; then die "--daemon-stop requires -p docker --storage project"; fi
 if [[ $action == doctor ]]; then
@@ -704,7 +746,19 @@ case $action in
     list-images) "${engine[@]}" images --filter "label=devcontainer.project=$project_id" --filter "label=devcontainer.owner=$host_user_id"; exit 0 ;;
     disk-usage) disk_usage; exit 0 ;;
     clean-cache) clean_cache; exit 0 ;;
+    add-ssh-key) with_environment_lock add_ssh_key; exit 0 ;;
     start|halt|restart|snapshot) with_environment_lock manage_environment; exit 0 ;;
+    check-cann|check-ascend|check-ascend-root|check-ascend-user)
+        require_container
+        check_user=$container_user_name
+        check_action=check-ascend
+        case $action in
+            check-cann) check_action=check-cann ;;
+            check-ascend|check-ascend-root) check_user=0 ;;
+        esac
+        "${engine[@]}" exec -i -u "$check_user" "$current_id" timeout 90 bash -ec \
+            "$(<"$project_dir/scripts/container/check-ascend.sh")" "$check_action" < "$project_dir/tests/ascend-add.cpp"
+        exit 0 ;;
     shell|logs|components|repair-tools)
         require_container
         case $action in

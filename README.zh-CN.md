@@ -29,7 +29,7 @@ This repository provides a highly customizable development container environment
 
 ### 用 `dc` 管理项目 Docker
 
-[V2.2.0 更新说明](docs/releases/V2.2.0.md)
+[V2.3.0 更新说明](docs/releases/V2.3.0.md)
 
 在仓库根目录可选安装 `dc`。它会在 `~/.local/bin` 创建指向当前仓库的链接。把该目录加入 PATH，移除旧的同名 Shell 函数。也可以直接运行 `./scripts/dc`。
 
@@ -54,13 +54,20 @@ dc repair-tools research
 
 ```bash
 ./setup.sh -p docker --doctor
-./setup.sh -p docker --name npu --ascend 0,2 -o ubuntu2404
-./setup.sh -p docker --name npu --engine exec npu npu-smi info
+./setup.sh -p docker --name npu -o ubuntu2404 -m slim
+./setup.sh -p docker --name npu --check-cann
+./setup.sh -p docker --name npu --check-ascend
 ./setup.sh -p docker --name custom -m slim --device /dev/dri/renderD128
 ./setup.sh -p docker --name npu --save npu.tar
 ```
 
-- `--ascend none|auto|all|0,2` 默认关闭。挂载选定的 davinci 节点及 davinci_manager、devmm_svm、hisi_hdc，共享只读驱动库和可用的 npu-smi。auto 在无卡时跳过。需要兼容的本机驱动及设备访问权限，CANN 工具包需另装。容器内设备可见性取决于宿主机驱动。仅对可信环境授权。`--gpu` 继续支持 NVIDIA，`--device` 可重复传入本地设备路径。
+- 新建或替换容器时默认检测 Ascend、CANN、NVIDIA 及宿主机公钥。先用 `-c` 查看本地检测结果。已有容器的启动、重启和查询不会改变其配置。
+- **新建容器默认开启特权模式，适用于 NVIDIA GPU、Ascend NPU 和纯 CPU 环境。** 仅使用可信镜像。用 `--no-privileged` 关闭特权。`--ascend none` 和 `--gpu none` 仅关闭相应设备配置，特权 Docker 仍可访问全部宿主机设备。
+- `--ascend-runtime auto` 在特权 Docker 下手动挂载只读驱动库，在非特权 Docker 下优先使用已注册的 `ascend` 运行时。可指定 `native` 或 `manual`。项目 Docker 新启动时注册已安装的官方运行时。
+- `--cann auto` 自动只读挂载可用的宿主机 `/usr/local/Ascend/ascend-toolkit`，无卡时也可编译。`--cann host` 要求工具包存在，`--cann none` 跳过挂载。使用 `--device` 可额外挂载本机设备节点。
+- 登录 Shell 自动加载 CANN 环境。普通 `docker exec` 中可手动运行 `source /usr/local/Ascend/ascend-toolkit/set_env.sh`。PyTorch、torch_npu 等框架需另行安装。
+- `dc check-cann npu` 在容器中以 sheen 编译和链接 [ACLNN 示例](tests/ascend-add.cpp)。`dc check-ascend npu` 还会在容器逻辑卡 0 上执行向量加法并校验结果 6、8、10、12。只有后者成功才证明可以计算。若遇到驱动错误 87 或 -8020，请核对[华为设备占用排查说明](https://www.hiascend.com/document/caselibrary/detail/topic_0000002238354198)，联系管理员确认设备分配。
+- `--check-ascend` 和兼容别名 `--check-ascend-root` 以容器 root 执行，只用于可信环境。`--check-ascend-user` 以开发用户 `sheen` 执行相同计算，不自动提权。组件报告和 `--check-cann` 也使用 `sheen`。加入 sudo 组允许通过 sudo 执行管理员命令，普通登录会话仍使用个人 UID。
 - `--doctor` 离线检查，添加 `--check-network` 才会访问外部站点。命名环境的 `--save` 和 `--push` 会核对原镜像。标签已变时请用 `--image REF` 显式指定。
 - `slim` 保留 SSH、Git、GCC/G++、CMake、Make 和系统 Python。minimal 仍包含扩展开发库。Full 默认尽力安装可选工具。用 `--strict-tools` 要求构建时组件检查通过。新版运行中容器用 `--components` 查看实际结果，`--repair-tools` 联网重试缺失的 Full 主目录工具。系统工具缺失时重建镜像。已有主目录会覆盖镜像内的用户配置。
 
@@ -135,7 +142,7 @@ dc repair-tools research
 
 - `--halt` 保留容器，`-s` 删除容器。管理时沿用原来的运行时、工作区和存储路径。替换同名环境需要确认，非交互模式须显式传入 `--replace`。脚本先核对项目路径、宿主机 UID、工作区及环境名。无标签旧容器请先备份并使用新名称。原始 `--engine` 命令不做归属检查。
 - 新容器通过 SSH 和目录可写性检查后才移除旧容器。失败时恢复旧容器及其启停状态，挂载文件和镜像标签不在回滚范围内。
-- `--gpu none` 为默认值。`auto` 在检测到支持时请求全部显卡，`all` 和编号列表要求运行时支持 NVIDIA。项目 Docker 启动时注册已安装的 NVIDIA runtime。Podman 使用 `nvidia-ctk cdi list` 中的设备。安装驱动后，需重启空闲的项目 Docker。
+- `--gpu auto` 为默认值，`--gpu none` 关闭。`auto` 在检测到支持时请求全部显卡，`all` 和编号列表要求运行时支持 NVIDIA。项目 Docker 启动时注册已安装的 NVIDIA runtime。Podman 使用 `nvidia-ctk cdi list` 中的设备。安装驱动后，需重启空闲的项目 Docker。
 - `--clean-cache` 只清理本项目独占存储中超过 24 小时的 Docker 未使用构建缓存或带项目标签的 Podman 悬空镜像。先用 `--dry-run` 查看范围和命令，显示的总用量不等于可释放量。不清理系统存储、卷、主目录和代码。旧版未标记的存储只支持查看。
 
 ### Docker 与 Podman 对比
@@ -204,7 +211,8 @@ chmod +x setup.sh
 | `-w, --workspace-dir DIR` | 主目录与项目代码的根目录，默认位于项目的 `workspace/` |
 | `-a, --ssh-bind-address IP` | SSH 绑定地址，默认 `127.0.0.1` |
 | `-P, --ssh-host-port PORT` | 宿主机 SSH 端口，默认 `2222`，`0` 自动分配 |
-| `--ssh-key FILE` | 只读挂载 OpenSSH 公钥，启动时复制到 SSH 卷内，权限为 600 |
+| `--ssh-key FILE` / `auto` / `none` | 创建时只读挂载公钥，启动时复制到 SSH 卷 |
+| `--add-ssh-key FILE` / `auto` | 给运行中的环境追加持久化登录公钥 |
 | `--ssh-loginuid auto/strict` | 自动检测继承的审计 UID 或保留必需规则 |
 | `--region auto/global/cn` | 切换构建源顺序 |
 | `--base-image REF` | 指定唯一基础镜像，可使用私有仓库或摘要 |
@@ -212,7 +220,7 @@ chmod +x setup.sh
 | `--save FILE` / `--load FILE` | 导出镜像到新 tar 文件，或导入并启动 |
 | `--push REF` / `--pull REF` | 发布镜像，或下载并启动 |
 | `--image REF` | 指定 `-r`、`--push`、`--save` 使用的本地镜像 |
-| `--privileged` | 显式启用特权模式，仅用于可信环境 |
+| `--privileged` / `--no-privileged` | 默认开启特权，使用 `--no-privileged` 关闭，与设备选择无关 |
 | `-p, --container-runtime RUNTIME` | 选择运行时：`docker` 或 `podman` |
 | `-l` | 列出可用的操作系统版本         |
 | `-h` | 显示帮助信息                   |
@@ -245,7 +253,7 @@ chmod +x setup.sh
 - `HTTP_PROXY` 和 `HTTPS_PROXY` 传给构建步骤和新启动的项目 Docker 服务。若 `FROM` 超时，检查 [Docker 守护进程代理](https://docs.docker.com/engine/daemon/proxy/)。脚本不会改写宿主机配置。
 - 默认使用美国俄勒冈州（OR）的太平洋时间（`America/Los_Angeles`），自动切换夏令时。默认语言环境为 `en_US.UTF-8`，支持中文文件名和内容。可在容器中用 `LANG=zh_CN.UTF-8 date` 查看中文日期。
 - 镜像不带默认密码。启动时加 `--ssh-key "$HOME/.ssh/id_ed25519.pub"`，或运行 `./setup.sh -p docker --engine exec -it dev_ubuntu2404_full_sheen passwd sheen` 为该容器设置 SSH 和 sudo 密码。按实际版本替换容器名。使用 `ssh -p 2222 sheen@127.0.0.1` 登录。
-- 默认关闭特权模式。仅在确有需要时对可信镜像传入 `--privileged`。
+- 完全关闭自动挂载与特权可传入 `--ascend none --gpu none --cann none --no-privileged --ssh-key none`。
 
 ### 在两台机器间迁移
 
@@ -275,7 +283,7 @@ docker login registry.example.com
   - 格式：`dev_<os_version>_<mode>_<username>`
   - 示例：`dev_ubuntu2204_full_sheen`
 - **SSH 支持：** 项目 Docker 直接监听指定端口，其他模式转发至容器 22 端口
-- **GPU 支持：** 默认关闭，按需使用 `--gpu`
+- **GPU 支持：** 自动检测，可用 `--gpu none` 关闭
 - **Shell：** ZSH（完整模式）或 Bash（精简模式）
 
 ---
@@ -399,10 +407,18 @@ install_zsh_plugins
    - 查看容器日志：`./setup.sh -p docker --engine logs $container_name`
    - 如尝试使用 GPU，请检查 GPU 支持：`./setup.sh -p docker --engine info | grep -i runtime`
 
-4. **SSH 权限问题**
-   - SSH 登录后如遇权限问题：
-     1. 先通过终端进入容器：`./setup.sh -p docker --engine exec -it $container_name zsh`
-     2. 使用 sudo 修改 SSH 目录权限：`sudo chmod -R 700 /home/$container_user_name/.ssh`
+4. **已创建环境无法通过公钥登录**
+
+   在宿主机沿用原来的运行时、存储、工作区和名称。以下示例给运行中的 `npu-dev` 添加一把公钥，无需重建、重启或设置密码。
+
+   ```bash
+   ./setup.sh -p docker --name npu-dev --add-ssh-key auto
+   ./setup.sh -p docker --name npu-dev -i
+   ```
+
+   `auto` 只在宿主机 `~/.ssh/*.pub` 中恰有一个有效候选时选用。多把公钥或文件没有 .pub 后缀时，直接指定任意文件名，例如 `--add-ssh-key "/data/keys/my public key"`。文件须仅含一条标准 OpenSSH 公钥。使用输出的端口和配对私钥登录，例如 `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_rsa -p 50641 sheen@127.0.0.1`。私钥留在登录客户端。
+
+   `--add-ssh-key` 保留已有授权并去重，写入持久化主目录的 `.ssh/authorized_keys`。同一主目录重建后授权仍然有效。新建时可用 `--ssh-key auto` 或指定公钥路径，挂载的源文件需保留。省略选项时自动挂载唯一有效公钥。多把时交互选择，非交互时请指定路径。未找到时继续创建。用 `--ssh-key none` 禁用挂载，已有授权不受影响。
 
 5. **ZSH 配置问题**
    - 如 Oh My Zsh 未正确安装，使用 `install_omz` 助手函数
@@ -429,6 +445,8 @@ install_zsh_plugins
 
 ## 📝 更新日志
 
+- **2026-12-16** ([V2.3.0](docs/releases/V2.3.0.md)) 自动检测设备、默认开启容器特权、昇腾计算验证和 SSH 公钥补装
+- **2026-12-16** ([V2.2.0](docs/releases/V2.2.0.md)) 昇腾设备挂载、轻量构建与离线诊断
 - **2026-12-16** ([V2.1.2](docs/releases/V2.1.2.md)) SSH 会话修复、离线终端配置与交互登录测试
 - **2026-12-15** ([V2.1.1](docs/releases/V2.1.1.md)) 容器归属检查、替换回滚、多环境、缓存管理、GPU 选择及 CentOS 兼容修复
 - **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) 持久化主目录、项目独立存储和镜像迁移

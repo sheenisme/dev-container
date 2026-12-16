@@ -29,7 +29,7 @@ A customized development container environment with pre-installed tools, designe
 
 ### Use `dc` for project Docker
 
-[V2.2.0 release notes](docs/releases/V2.2.0.md)
+[V2.3.0 release notes](docs/releases/V2.3.0.md)
 
 Optionally install `dc` from the repository root. Add `~/.local/bin` to PATH and remove any old dc shell function. The symlink follows this checkout. You can also run `./scripts/dc` directly.
 
@@ -54,13 +54,20 @@ Run `source <(dc completion bash)` or `source <(dc completion zsh)` for completi
 
 ```bash
 ./setup.sh -p docker --doctor
-./setup.sh -p docker --name npu --ascend 0,2 -o ubuntu2404
-./setup.sh -p docker --name npu --engine exec npu npu-smi info
+./setup.sh -p docker --name npu -o ubuntu2404 -m slim
+./setup.sh -p docker --name npu --check-cann
+./setup.sh -p docker --name npu --check-ascend
 ./setup.sh -p docker --name custom -m slim --device /dev/dri/renderD128
 ./setup.sh -p docker --name npu --save npu.tar
 ```
 
-- `--ascend none|auto|all|0,2` defaults to none. It passes selected davinci nodes plus davinci_manager, devmm_svm and hisi_hdc, read-only driver libraries and npu-smi when available. Auto skips absent cards. Use compatible local drivers and device permissions. Install CANN separately. Host drivers determine visibility. Grant access only to trusted environments. Keep using `--gpu` for NVIDIA or repeat `--device` for local device nodes.
+- Creation and replacement detect Ascend, CANN, NVIDIA and SSH public keys by default. Preview local detection with `-c`. Starting, restarting or inspecting existing containers leaves their configuration unchanged.
+- **New containers default to privileged mode on NVIDIA GPU, Ascend NPU and CPU-only hosts.** Use trusted images only. Pass `--no-privileged` to disable it. Device selectors such as `--gpu none` and `--ascend none` control runtime configuration only. Privileged Docker can access all host devices.
+- `--ascend-runtime auto` uses manual read-only driver mounts on privileged Docker and prefers a registered `ascend` runtime on unprivileged Docker. Override with `native` or `manual`. Project Docker registers the installed runtime on startup.
+- `--cann auto` mounts an available host toolkit at `/usr/local/Ascend/ascend-toolkit` read-only, including for compilation without devices. Use `--cann host` to require the toolkit or `--cann none` to skip it. Repeat `--device` for additional local nodes.
+- Login shells load the CANN environment. For direct Docker exec shells run `source /usr/local/Ascend/ascend-toolkit/set_env.sh`. Install frameworks such as torch_npu separately.
+- `dc check-cann npu` compiles and links the [ACLNN example](tests/ascend-add.cpp) as sheen inside the container. `dc check-ascend npu` additionally runs vector addition on logical NPU 0 and verifies 6, 8, 10, 12. Only the second check verifies computation. For driver errors 87 or -8020, confirm allocation with the administrator and consult [Huawei’s troubleshooting guide](https://www.hiascend.com/document/caselibrary/detail/topic_0000002238354198).
+- `--check-ascend` and its alias `--check-ascend-root` run as container root. Use only in trusted environments. `--check-ascend-user` runs the same computation as `sheen` without automatic elevation. Component reports and `--check-cann` also use `sheen`. Membership in the sudo group permits administrative commands through sudo while login sessions retain the user's UID.
 - `--doctor` works offline. Add `--check-network` for external probes. Named `--save` and `--push` verify the original source. Pass `--image REF` explicitly if tags have changed.
 - Slim includes SSH, Git, GCC/G++, CMake, Make and system Python. Minimal retains additional development libraries. Optional Full tools are best effort unless `--strict-tools` is set at build time. On new running images use `--components` to check actual availability and `--repair-tools` to retry missing Full home downloads. Rebuild for system tools. Existing homes override image defaults.
 
@@ -135,7 +142,7 @@ Named environments get a free SSH port by default. Use up to 63 lowercase letter
 
 - `--halt` keeps the container. `-s` removes it. Use the same runtime, workspace and storage path for subsequent commands. Replacement requires confirmation or explicit `--replace`. The project path, host UID, workspace and environment must match. Back up legacy containers and use a different name. Raw `--engine` commands bypass these checks.
 - Failed SSH or mount checks restore the previous container and running state. Bind mount edits and image tags are outside rollback.
-- `--gpu none` is the default. `auto` requests all GPUs when detected. Explicit `all` or numeric lists require NVIDIA support. Project Docker registers an installed NVIDIA runtime at startup. Restart the idle project daemon after installation. Podman checks `nvidia-ctk cdi list`.
+- `--gpu auto` is the default. Disable with `--gpu none`. `auto` requests all GPUs when detected. Explicit `all` or numeric lists require NVIDIA support. Project Docker registers an installed NVIDIA runtime at startup. Restart the idle project daemon after installation. Podman checks `nvidia-ctk cdi list`.
 - `--clean-cache` removes unused Docker build cache or dangling project-labelled Podman images older than 24 hours only in a dedicated, marked project store. Preview scope and commands with `--dry-run`. Totals are not estimates of reclaimed space. System storage, volumes, home and code mounts are excluded. Older unmarked stores support reporting only.
 
 ### Docker vs Podman
@@ -204,7 +211,8 @@ You can use the following options with `setup.sh`:
 | `-w, --workspace-dir DIR` | Root for homes and code, defaults to the project’s `workspace/` |
 | `-a, --ssh-bind-address IP` | Host SSH bind address, default `127.0.0.1` |
 | `-P, --ssh-host-port PORT` | Host SSH port, default `2222`, use `0` for a random port |
-| `--ssh-key FILE` | Read a mounted public key at startup and copy it to the private SSH volume with mode 600 |
+| `--ssh-key FILE` / `auto` / `none` | Mount a public key at creation and copy it to the SSH volume on startup |
+| `--add-ssh-key FILE` / `auto` | Add a persistent login key to a running environment |
 | `--ssh-loginuid auto/strict` | Check for inherited audit IDs or keep the required rule |
 | `--region auto/global/cn` | Select build source order |
 | `--base-image REF` | Use a specific base, including a private registry or digest |
@@ -212,7 +220,7 @@ You can use the following options with `setup.sh`:
 | `--save FILE` / `--load FILE` | Save to a new tar file, or load it and start |
 | `--push REF` / `--pull REF` | Publish an image, or download and start it |
 | `--image REF` | Select the local image for `-r`, `--push` or `--save` |
-| `--privileged` | Opt into privileged mode only for trusted environments |
+| `--privileged` / `--no-privileged` | Enable (default) or disable privileged mode independently of device selection |
 | `-p, --container-runtime RUNTIME` | Select runtime: `docker` or `podman`   |
 | `-l`   | List available OS versions                  |
 | `-h`   | Display help message                        |
@@ -245,7 +253,7 @@ The runtime, workspace, SSH bind address and port are CLI options only. Their pr
 - `HTTP_PROXY` and `HTTPS_PROXY` apply to build steps and newly started project Docker daemons. For a timeout at `FROM`, check the [Docker daemon proxy](https://docs.docker.com/engine/daemon/proxy/). The script leaves host settings untouched.
 - The default is Pacific time in Oregon (OR), USA (`America/Los_Angeles`), with automatic daylight saving adjustments. The `en_US.UTF-8` locale supports Chinese text and filenames. Try `LANG=zh_CN.UTF-8 date` for Chinese output.
 - Images ship without a shared password. Start with `--ssh-key "$HOME/.ssh/id_ed25519.pub"` or set an SSH and sudo password with `./setup.sh -p docker --engine exec -it dev_ubuntu2404_full_sheen passwd sheen`. Adjust the name to your configuration. Connect with `ssh -p 2222 sheen@127.0.0.1`.
-- Privileged mode is off by default. Use `--privileged` only for trusted images that require it.
+- To disable these automatic mounts and privileges, use `--ascend none --gpu none --cann none --no-privileged --ssh-key none`.
 
 ### Move between machines
 
@@ -275,7 +283,7 @@ Project code lives under `/data/sg/dev_ubuntu2404_full_sheen`, and the home unde
   - Format: `dev_<os_version>_<mode>_<username>`
   - Example: `dev_ubuntu2204_full_sheen`
 - **SSH enabled:** Project Docker binds the specified port directly. Other modes forward to port 22.
-- **GPU support:** Opt in with `--gpu`
+- **GPU support:** Auto-detected, disable with `--gpu none`
 - **Shell:** ZSH (full mode) or Bash (minimal mode)
 
 ---
@@ -399,10 +407,18 @@ Includes:
    - Check container logs: `./setup.sh -p docker --engine logs $container_name`
    - Verify GPU support if attempting to use it: `./setup.sh -p docker --engine info | grep -i runtime`
 
-4. **SSH permission issues**
-   - If you encounter permission problems after SSH login:
-     1. First login to the container via terminal: `./setup.sh -p docker --engine exec -it $container_name zsh`
-     2. Then use sudo to modify home directory permissions: `sudo chmod -R 700 /home/$container_user_name/.ssh`
+4. **Repair SSH login after creation**
+
+   Reuse the original runtime, storage, workspace and name. Add a public key to the running environment without a restart or rebuild.
+
+   ```bash
+   ./setup.sh -p docker --name npu-dev --add-ssh-key auto
+   ./setup.sh -p docker --name npu-dev -i
+   ```
+
+   Auto selects exactly one valid `~/.ssh/*.pub` candidate. For multiple candidates or a file with any other name, use an explicit path such as `--add-ssh-key "/data/keys/my public key"`. Supply a single plain OpenSSH public key. Connect using the printed port and the matching private key on the client, e.g. `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_rsa -p 50641 sheen@127.0.0.1`.
+
+   This preserves existing entries and avoids duplicates in the persistent home’s `.ssh/authorized_keys`. Authorization survives recreation with that home. At creation, `--ssh-key auto` or a public key path uses a read-only mount instead. Keep its source file available. By default a single valid public key is mounted automatically. Choose interactively among multiple keys or supply a path in automation. Creation continues without a key when none is found. Use `--ssh-key none` to skip mounting without revoking existing entries.
 
 5. **ZSH configuration issues**
    - If Oh My Zsh didn't install properly, use the `install_omz` helper function
@@ -429,6 +445,8 @@ Includes:
 
 ## 📝 Changelog
 
+- **2026-12-16** ([V2.3.0](docs/releases/V2.3.0.md)) Automatic device detection, privileged containers by default, Ascend compute checks and SSH key repair
+- **2026-12-16** ([V2.2.0](docs/releases/V2.2.0.md)) Ascend passthrough, slim builds and offline diagnostics
 - **2026-12-16** ([V2.1.2](docs/releases/V2.1.2.md)) SSH session handling, offline shell defaults and interactive login tests
 - **2026-12-15** ([V2.1.1](docs/releases/V2.1.1.md)) Environment ownership, rollback, named containers, cache management, GPU selection and CentOS fixes
 - **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) Persistent homes, project-local runtime storage and portable images

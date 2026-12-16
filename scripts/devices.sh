@@ -1,4 +1,4 @@
-# Sourced by setup.sh. Keep passthrough opt-in and separate from privileged mode.
+# Shared by the offline configuration preview and container creation.
 device_node() { [[ -c $1 || -b $1 ]]; }
 
 ascend_inventory() {
@@ -12,14 +12,70 @@ ascend_inventory() {
 
 ascend_driver_available() { [[ -d /usr/local/Ascend/driver/lib64 ]]; }
 
+cann_available() {
+    local root=/usr/local/Ascend/ascend-toolkit
+    [[ -r $root/set_env.sh && -r $root/latest/include/acl/acl.h && -r $root/latest/lib64/libascendcl.so ]]
+}
+
+# Resolve the host inventory once, before any build. GPU runtime support
+# still has to be checked against the selected engine after it starts.
+resolve_device_defaults() {
+    local cards="" path
+    if [[ $ascend == auto ]]; then
+        cards=$(ascend_inventory | paste -sd, -)
+        if [[ -n $cards && $ascend_runtime != native ]]; then
+            for path in /dev/davinci_manager /dev/devmm_svm /dev/hisi_hdc; do
+                if ! device_node "$path"; then
+                    warn "Skipping automatic Ascend setup: missing $path"
+                    cards=""
+                    break
+                fi
+            done
+            if [[ -n $cards ]] && ! ascend_driver_available; then
+                warn "Skipping automatic Ascend setup: missing driver libraries"
+                cards=""
+            fi
+        fi
+        ascend=${cards:-none}
+    fi
+    if [[ $cann == auto ]]; then
+        if cann_available; then cann=host; else cann=none; fi
+    fi
+}
+
+cann_args() {
+    local root=/usr/local/Ascend/ascend-toolkit
+    [[ ${cann:-auto} != none ]] || return 0
+    if ! cann_available; then
+        [[ ${cann:-auto} != host ]] || die "Missing CANN development toolkit at $root"
+        warn "Host CANN toolkit unavailable. Using the image's own environment."
+        return 0
+    fi
+    # For compile-only environments the linker may still need libascend_hal.
+    if [[ ${1:-} == compile ]] && ascend_driver_available; then
+        run_args+=(-v /usr/local/Ascend/driver/lib64:/usr/local/Ascend/driver/lib64:ro)
+    fi
+    # latest contains relative links into sibling version directories.
+    run_args+=(-v "$root:$root:ro" -e DEV_CANN=1
+        -e "ASCEND_TOOLKIT_HOME=$root/latest" -e "ASCEND_HOME_PATH=$root/latest"
+        -e "ASCEND_OPP_PATH=$root/latest/opp" -e "ASCEND_AICPU_PATH=$root/latest")
+    log "CANN: read-only host toolkit $root"
+}
+
 ascend_args() {
-    local id path inventory
+    local id inventory runtimes="" backend=${ascend_runtime:-auto}
     local -a cards
-    [[ $ascend != none ]] || return 0
+    if [[ $ascend == none ]]; then
+        if [[ ${cann:-auto} == host ]]; then cann_args compile; fi
+        return 0
+    fi
     inventory=$(ascend_inventory)
     if [[ $ascend == all || $ascend == auto ]]; then
         if [[ -z $inventory ]]; then
-            [[ $ascend == auto ]] && return 0
+            if [[ $ascend == auto ]]; then
+                if [[ ${cann:-auto} == host ]]; then cann_args compile; fi
+                return 0
+            fi
             die "No Ascend /dev/davinciN devices found"
         fi
         mapfile -t cards <<< "$inventory"
@@ -28,11 +84,42 @@ ascend_args() {
     fi
     for id in "${cards[@]}"; do
         grep -Fxq "$id" <<< "$inventory" || die "Missing Ascend device /dev/davinci$id"
-        run_args+=(--device "/dev/davinci$id")
     done
+    if [[ ${container_runtime:-} == docker && ${privileged:-false} == true ]]; then
+        if [[ $backend == auto ]]; then backend=manual; fi
+    fi
+    if [[ ${container_runtime:-} == docker && $backend != manual && " ${run_args[*]} " != *" --runtime=nvidia "* ]]; then
+        runtimes=$("${engine[@]}" info --format '{{range $k,$v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null || true)
+    fi
+    if [[ " $runtimes " == *" ascend "* ]]; then
+        local csv
+        csv=$(IFS=,; echo "${cards[*]}")
+        run_args+=(--runtime=ascend -e "ASCEND_VISIBLE_DEVICES=$csv")
+        log "Ascend Docker Runtime: $csv"
+    elif [[ $backend == native ]]; then
+        die "Need Docker with the ascend runtime. Restart an idle project daemon after installation, or select --ascend-runtime manual."
+    else
+        log "Ascend manual passthrough: ${cards[*]}"
+        ascend_manual "${cards[@]}"
+    fi
+    run_args+=(-e DEV_ASCEND=1)
+    cann_args
+}
+
+ascend_manual() {
+    local path id
+    local expose_all=false csv
+    if [[ ${container_runtime:-} == docker && ${privileged:-false} == true ]]; then
+        # Docker already supplies the device nodes. Select cards for CANN only.
+        expose_all=true
+        csv=$(IFS=,; echo "$*")
+        run_args+=(-e "ASCEND_RT_VISIBLE_DEVICES=$csv")
+    else
+        for id in "$@"; do run_args+=(--device "/dev/davinci$id"); done
+    fi
     for path in /dev/davinci_manager /dev/devmm_svm /dev/hisi_hdc; do
         device_node "$path" || die "Missing Ascend control device $path"
-        run_args+=(--device "$path")
+        if [[ $expose_all == false ]]; then run_args+=(--device "$path"); fi
     done
     ascend_driver_available || die "Ascend driver libraries not found"
     for path in /usr/local/Ascend/driver/{lib64,include,version.info} /usr/local/dcmi /etc/ascend_install.info; do
@@ -44,8 +131,6 @@ ascend_args() {
             break
         fi
     done
-    run_args+=(-e DEV_ASCEND=1)
-    log "Ascend devices: ${cards[*]}"
 }
 
 prepare_devices() {

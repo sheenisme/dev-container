@@ -34,6 +34,10 @@ if [[ ! -s $key ]]; then ssh-keygen -q -t ed25519 -N '' -f "$key"; fi
 # There is no systemd-user-sessions service to finish boot in this container.
 # Leave any administrator-provided /etc/nologin policy in place.
 rm -f /run/nologin
+# Only probe the SSH session module inside our container, before accepting logins.
+if [[ $$ == 1 && -f /usr/local/bin/dev-container-loginuid.py ]]; then
+    /usr/bin/python3 -I /usr/local/bin/dev-container-loginuid.py "$user" "$uid" "${DEV_SSH_LOGINUID:-auto}"
+fi
 # Bash 4.2 (CentOS 7) treats empty arrays as unset under nounset.
 set --
 if [[ -n ${DEV_SSH_LISTEN:-} ]]; then

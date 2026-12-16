@@ -41,6 +41,9 @@ dev-container/
 │   └── container/               # Shared by Docker and Podman
 │       ├── configure-sources.sh
 │       ├── install-conda.sh
+│       ├── install-zsh-extras.sh
+│       ├── zshrc
+│       ├── ssh-loginuid.py
 │       ├── centos-packages.sh
 │       ├── ubuntu-packages.sh
 │       └── entrypoint.sh

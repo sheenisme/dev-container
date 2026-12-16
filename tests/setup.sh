@@ -124,6 +124,8 @@ reject --push foo -r
 reject -o invalid
 reject -m invalid
 reject -p docker --region invalid
+reject -p docker --ssh-loginuid invalid
+reject -p docker --ssh-loginuid auto --start
 : > "$TRACE"
 system_setup --container-runtime docker --workspace-dir "$tmp/one dir" --ssh-host-port 0 \
     --ssh-bind-address 127.0.0.2 -o ubuntu2404 > /dev/null
@@ -133,6 +135,7 @@ has 'BASE_IMAGE=m.daocloud.io/docker.io/library/ubuntu:24.04'
 has 'SOURCE_REGION=auto'
 has '-p 127.0.0.2::22'
 has 'HOST_PERMS=1042:1042'
+has 'DEV_SSH_LOGINUID=auto'
 absent '--userns'
 has "$tmp/one dir/dev_ubuntu2404_full_sheen:/home/sheen/workspace"
 absent 'USER_PASSWD'
@@ -147,7 +150,10 @@ echo edited > "$home/.bashrc"
 mkdir "$home/.vscode-server"
 echo keep > "$home/.vscode-server/state"
 : > "$TRACE"
-system_setup -p docker -o ubuntu2404 -w "$tmp/one dir" -r > /dev/null
+system_setup -p docker -o ubuntu2404 -w "$tmp/one dir" --ssh-loginuid strict -r > /dev/null
+has 'DEV_SSH_LOGINUID=strict'
+absent 'docker pull'
+absent 'docker build'
 absent 'docker create dev_'
 absent 'docker cp'
 grep -qx edited "$home/.bashrc"

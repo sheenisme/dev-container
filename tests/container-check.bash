@@ -31,6 +31,10 @@ if [[ $mode == full ]]; then
     grep -Fxq '# Installation helper functions' "$HOME/.zshrc"
     grep -Fxq 'bindkey -e' "$HOME/.zshrc_basic"
     TERM=xterm zsh -ic 'type install_omz && type install_zsh_plugins'
+    # Exercise the same login file with neither plugins nor Conda available.
+    mkdir "$tmp/offline"
+    cp /usr/local/share/dev-container/zshrc "$tmp/offline/.zshrc"
+    HOME="$tmp/offline" TERM=xterm timeout 15 zsh -lic 'type install_omz && type install_zsh_plugins && test -n "$PS1"'
 else
     test ! -e "$HOME/miniconda3"
     if command -v zsh || command -v clang; then exit 1; fi

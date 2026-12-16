@@ -165,7 +165,7 @@ jobs:
         echo "Container IP: ${CONTAINER_IP:-not available}"
         echo "Forwarded SSH endpoint: ${FORWARDED_HOST:-not available}:${FORWARDED_PORT:-not available}"
 
-    - name: Test SSH reachability via forwarded port
+    - name: Test SSH command and interactive login via forwarded port
       if: steps.build_and_run.outputs.container_name != ''
       run: |
         FORWARDED_HOST="${{ steps.container_ip.outputs.forwarded_host }}"
@@ -185,9 +185,17 @@ jobs:
 
         echo "Testing forwarded SSH endpoint: ${TEST_HOST}:${FORWARDED_PORT}"
         timeout 60 bash -c "until echo > /dev/tcp/${TEST_HOST}/${FORWARDED_PORT}; do sleep 1; done"
-        ssh -i "$RUNNER_TEMP/dev-container-key" -o BatchMode=yes -o IdentitiesOnly=yes \
-          -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUNNER_TEMP/dev-known-hosts" \
-          -p "$FORWARDED_PORT" "sheen@$TEST_HOST" 'test "$(id -un)" = sheen'
+        ssh_args=(-i "$RUNNER_TEMP/dev-container-key" -o BatchMode=yes -o IdentitiesOnly=yes
+          -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUNNER_TEMP/dev-known-hosts"
+          -p "$FORWARDED_PORT" "sheen@$TEST_HOST")
+        timeout 45 ssh "${ssh_args[@]}" 'test "$(id -un)" = sheen'
+        # No remote command. Require the default login shell to execute input
+        # on a PTY. The marker cannot be matched by the terminal's input echo.
+        TERM=xterm timeout 60 ssh -tt "${ssh_args[@]}" > logs/login.log <<'LOGIN'
+        test -t 0 && test "$(id -un)" = sheen && test -w "$HOME/workspace" && printf '\n%s%s\n' DEV_CONTAINER_ LOGIN_READY
+        exit
+        LOGIN
+        tr -d '\r' < logs/login.log | grep -Fx DEV_CONTAINER_LOGIN_READY
         
     - name: Verify container is running
       if: steps.build_and_run.outputs.container_name != ''
@@ -269,6 +277,32 @@ jobs:
         set -o pipefail
         ./setup.sh -p podman --engine exec -i -u sheen "${{ steps.build_and_run.outputs.container_name }}" \
           bash -s -- "${{ matrix.build_mode }}" < tests/container-check.bash 2>&1 | tee logs/dev_tools.log
+
+    - name: Test an offline image transfer and SSH login on project Docker
+      if: github.event_name == 'push' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
+      run: |
+        set -eu
+        project_docker() {
+          sudo ./setup.sh -p docker --storage-dir "$RUNNER_TEMP/ssh-docker" \
+            -w "$RUNNER_TEMP/ssh-home" --name ssh-test "$@"
+        }
+        cleanup() {
+          project_docker -s
+          project_docker --daemon-stop
+        }
+        trap cleanup EXIT
+        name="${{ steps.build_and_run.outputs.container_name }}"
+        image=$(./setup.sh -p podman --engine inspect -f '{{.ImageName}}' "$name")
+        ./setup.sh -p podman --engine save --format docker-archive -o "$RUNNER_TEMP/ssh-image.tar" "$image"
+        project_docker --ssh-key "$RUNNER_TEMP/dev-container-key.pub" --load "$RUNNER_TEMP/ssh-image.tar"
+        endpoint=$(project_docker --engine inspect -f '{{index .Config.Labels "devcontainer.ssh"}}' ssh-test)
+        TERM=xterm timeout 60 ssh -tt -i "$RUNNER_TEMP/dev-container-key" -o BatchMode=yes -o IdentitiesOnly=yes \
+          -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUNNER_TEMP/docker-hosts" \
+          -p "${endpoint##*:}" sheen@127.0.0.1 > logs/docker-login.log <<'LOGIN'
+        test -t 0 && test "$(id -un)" = sheen && test -w "$HOME/workspace" && printf '\n%s%s\n' DEV_CONTAINER_ LOGIN_READY
+        exit
+        LOGIN
+        tr -d '\r' < logs/docker-login.log | grep -Fx DEV_CONTAINER_LOGIN_READY
 
     - name: Verify environment isolation, replacement and image transfer
       if: matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'

@@ -47,6 +47,7 @@ region=auto
 base_override=""
 image_override=""
 ssh_key=""
+ssh_loginuid=auto
 privileged=false
 
 # Network and proxy configuration (set if needed)
@@ -80,6 +81,7 @@ Options:
                            SSH bind IP (default 127.0.0.1)
   -P, --ssh-host-port PORT SSH host port (default 2222, 0 for random)
       --ssh-key FILE       Mount an SSH public key for sheen
+      --ssh-loginuid MODE  auto (probe inherited audit IDs) or strict (keep required PAM rule)
       --region REGION      auto (global then China), global or cn (China first)
       --base-image REF     Use only this base image, including a private mirror or digest
       --image REF          Local source image for -r, --push or --save
@@ -151,6 +153,7 @@ show_config() {
     echo "  Workspace: $workspace_dir/$container_name -> /home/$container_user_name/workspace"
     echo "  SSH bind address: $ssh_bind_address"
     echo "  SSH host port: $ssh_host_port"
+    echo "  SSH loginuid: $ssh_loginuid"
     echo "  Image name: $image_name"
     echo "  Container name: $container_name"
     echo "  NVIDIA GPUs: $gpu"
@@ -235,7 +238,7 @@ select_base_image() {
         fi
         warn "Could not pull $ref"
     done
-    die "No base image available. Check the runtime daemon proxy or specify --base-image REF."
+    die "No base image available. Check the runtime proxy or --base-image. Offline, use --start for an existing container, -r for a built image or --load FILE for an archive."
 }
 
 build_image() {
@@ -324,6 +327,7 @@ run_container() {
         --name="$container_name"
         --hostname="$container_name"
         "${user_args[@]}" -e "HOST_PERMS=$perms"
+        -e "DEV_SSH_LOGINUID=$ssh_loginuid"
         --label "user=$container_user_name"
         --label "host_user=$host_user_name"
         --label "os_version=$os_version"
@@ -351,6 +355,7 @@ PYPORT
         run_args+=(--network host --cap-drop=NET_RAW
             --entrypoint /usr/local/bin/dev-container-entrypoint
             -v "$entrypoint:/usr/local/bin/dev-container-entrypoint:ro"
+            -v "$project_dir/scripts/container/ssh-loginuid.py:/usr/local/bin/dev-container-loginuid.py:ro"
             -e "DEV_SSH_LISTEN=$ssh_bind_address:$ssh_host_port"
             --label "devcontainer.ssh=$ssh_bind_address:$ssh_host_port")
     else
@@ -513,7 +518,7 @@ while (($#)); do
             [[ $# -gt 0 && $1 != -* ]] || die "Expected --engine COMMAND [ARGS...]"
             break ;;
         -o|--os|-m|--mode|-p|--container-runtime|-w|--workspace-dir|-a|--ssh-bind-address|-P|--ssh-host-port|\
-        --name|--gpu|--storage|--storage-dir|--storage-driver|--ssh-key|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
+        --name|--gpu|--storage|--storage-dir|--storage-driver|--ssh-key|--ssh-loginuid|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
             [[ -n ${2:-} && $2 != -* ]] || die "Missing value for $1"
             case "$1" in
                 -o|--os) requested_os=$2; os_version=$2 ;;
@@ -532,6 +537,7 @@ while (($#)); do
                         *) die "Invalid Docker storage driver: $2" ;;
                     esac ;;
                 --ssh-key) ssh_key=$2 ;;
+                --ssh-loginuid) ssh_loginuid=$2; loginuid_requested=true ;;
                 --region) region=$2 ;;
                 --base-image) base_override=$2 ;;
                 --image) image_override=$2 ;;
@@ -544,6 +550,13 @@ while (($#)); do
 done
 
 action=${action:-build}
+[[ $ssh_loginuid == auto || $ssh_loginuid == strict ]] || die "Invalid --ssh-loginuid mode"
+if [[ ${loginuid_requested:-} == true ]]; then
+    case $action in
+        build|run|pull|load|config) ;;
+        *) die "--ssh-loginuid applies when creating a container" ;;
+    esac
+fi
 if [[ -n $env_name ]]; then
     [[ $env_name =~ ^[a-z0-9][a-z0-9_-]{0,62}$ && $env_name != homes ]] || die "Invalid environment name"
     if [[ -z ${port_requested:-} ]]; then ssh_host_port=0; fi

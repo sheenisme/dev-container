@@ -4,3 +4,6 @@
 !scripts/set_proxy.sh
 .runtime/
 workspace/
+
+!scripts/container/ssh-loginuid.py
+!scripts/container/zshrc

@@ -43,23 +43,33 @@ install_llvm() {
         *) echo "Invalid source region: $SOURCE_REGION" >&2; exit 1 ;;
     esac
     echo "Installing LLVM $version for Ubuntu $DISTRO_VERSION ($distro_codename)"
-    curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.key
-    gpg --dearmor -o /usr/share/keyrings/llvm.gpg /tmp/llvm.key
-    rm /tmp/llvm.key
-    for source in "${sources[@]}"; do
-        echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] $source/$distro_codename/ llvm-toolchain-$distro_codename-$version main" > /etc/apt/sources.list.d/llvm.list
-        if apt-get -o APT::Update::Error-Mode=any update && apt-get install -y \
-            "clang-$version" "lld-$version" "lldb-$version" "llvm-$version" "clangd-$version" "libclang-$version-dev"; then
-            for tool in clang clang++ llvm-config lld lldb clangd; do
-                if [[ -x /usr/bin/$tool-$version ]]; then
-                    update-alternatives --install "/usr/bin/$tool" "$tool" "/usr/bin/$tool-$version" 100
-                fi
-            done
-            return 0
-        fi
-    done
-    echo "Failed to install LLVM $version" >&2
-    return 1
+    local list=/etc/apt/sources.list.d/llvm.list
+    local -a packages=("clang-$version" "lld-$version" "lldb-$version" "llvm-$version" "clangd-$version" "libclang-$version-dev")
+    if curl -fsSL --retry 1 --connect-timeout 10 --max-time 45 https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm.key &&
+        gpg --batch --dearmor -o /usr/share/keyrings/llvm.gpg /tmp/llvm.key; then
+        rm -f /tmp/llvm.key
+        for source in "${sources[@]}"; do
+            echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] $source/$distro_codename/ llvm-toolchain-$distro_codename-$version main" > "$list"
+            if apt-get -o APT::Update::Error-Mode=any update &&
+                apt-get -y --download-only install "${packages[@]}"; then
+                apt-get -y --no-download install "${packages[@]}"
+                for tool in clang clang++ llvm-config lld lldb clangd; do
+                    if [[ -x /usr/bin/$tool-$version ]]; then
+                        update-alternatives --install "/usr/bin/$tool" "$tool" "/usr/bin/$tool-$version" 100
+                    fi
+                done
+                return 0
+            fi
+        done
+        rm -f "$list"
+    fi
+    rm -f /tmp/llvm.key
+    echo "[WARN] LLVM $version download unavailable. Trying Ubuntu packages." >&2
+    if apt-get -y --download-only install clang llvm; then
+        apt-get -y --no-download install clang llvm
+    else
+        echo "[WARN] No Clang download available. Keeping GCC." >&2
+    fi
 }
 
 case "${1:-}" in

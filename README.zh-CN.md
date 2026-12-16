@@ -69,6 +69,14 @@ This repository provides a highly customizable development container environment
 - 所有尝试都使用同一个目录，默认为项目的 `.runtime/`，也可以用 `--storage-dir DIR` 指定。脚本不会自动换盘或连接系统 Docker。VFS 会复制各层，完整镜像的构建可能更慢，磁盘占用也会更大。
 - 已有数据沿用原驱动。如需换驱动，请使用新目录并指定 `--storage-driver overlay2`、`--storage-driver fuse-overlayfs` 或 `--storage-driver vfs`。指定驱动后不再自动切换。遇到磁盘已满等无关错误时，脚本会停止并提示原因。
 
+### V2.1.2 的 SSH 登录和断网使用
+
+- 如果密码已接受却立即断开，先查看容器日志中的 `pam_open_session`。默认 `--ssh-loginuid auto` 只在容器继承了不同的审计 UID 时，单独验证系统默认的 `pam_loginuid` 规则。仅当该规则返回会话错误 14 时才启用兼容处理。审计 UID 可能沿用启动者的值（包括 0），登录认证和实际 Shell 用户保持不变。
+- 需要逐用户审计的机器请在创建时指定 `--ssh-loginuid strict`，此时必需规则失败会拒绝登录。缺少探测接口时也会保留原规则。手工修改和自定义规则会保留，分享快照前请核对。
+- Full 构建先安装本地 Zsh 配置，只加载可用的插件，登录时不会联网安装。网络恢复后，在新版 Full 主目录中按需运行 `install_omz`、`install_zsh_plugins` 或 `install-conda`，再重新打开 Zsh。已有主目录会沿用原来的启动文件。
+- Ubuntu 外部 LLVM 下载失败后尝试发行版 Clang，仍不可用时保留 GCC。Miniconda 未通过校验时不会执行，系统 Python 仍可使用。
+- 断网时继续指定原来的 `--storage-dir` 和工作区。用 `--start` 启动已停止的受管环境，用 `-r` 从本地镜像创建容器，或用 `--load FILE` 加载可信归档。旧容器没有归属标签，请核实名称后用 `--engine start 容器名`。首次构建仍需要基础镜像和必要系统包。
+
 ### V2.1.1 多环境管理
 
 命名环境默认自动分配 SSH 端口。名称使用小写字母、数字、下划线和连字符，首字符为字母或数字，最长 63 个字符，保留名称 `homes`。环境名决定容器名和两个挂载目录的名称。未命名时沿用原来按系统和模式生成的名称。
@@ -171,6 +179,7 @@ chmod +x setup.sh
 | `-a, --ssh-bind-address IP` | SSH 绑定地址，默认 `127.0.0.1` |
 | `-P, --ssh-host-port PORT` | 宿主机 SSH 端口，默认 `2222`，`0` 自动分配 |
 | `--ssh-key FILE` | 只读挂载 OpenSSH 公钥文件 |
+| `--ssh-loginuid auto/strict` | 自动检测继承的审计 UID 或保留必需规则 |
 | `--region auto/global/cn` | 切换构建源顺序 |
 | `--base-image REF` | 指定唯一基础镜像，可使用私有仓库或摘要 |
 | `--snapshot REF` | 将挂载目录以外的改动保存到本地镜像 |
@@ -322,7 +331,7 @@ cd scripts
 
 ### 助手命令（仅完整模式）
 
-如果 Oh My Zsh 未安装（登录时会看到提示信息），你可以使用以下命令：
+如果 Oh My Zsh 未安装，网络恢复后可以在 Zsh 中执行以下命令。
 
 ```shell
 # 手动安装 Oh My Zsh
@@ -394,6 +403,7 @@ install_zsh_plugins
 
 ## 📝 更新日志
 
+- **2026-12-16** ([V2.1.2](docs/releases/V2.1.2.md)) SSH 会话修复、离线终端配置与交互登录测试
 - **2026-12-15** ([V2.1.1](docs/releases/V2.1.1.md)) 容器归属检查、替换回滚、多环境、缓存管理、GPU 选择及 CentOS 兼容修复
 - **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) 持久化主目录、项目独立存储和镜像迁移
   - 通过命令行选择 Docker 或 Podman，配置工作区和 SSH。

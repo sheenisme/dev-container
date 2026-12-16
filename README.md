@@ -69,6 +69,14 @@ Run `./setup.sh -p docker --engine info --format '{{.Driver}} {{.DockerRootDir}}
 - All attempts use the same directory, either the project's `.runtime/` or the path you choose with `--storage-dir DIR`. Setup never switches disks or connects to system Docker automatically. VFS copies layers, so full builds can take longer and require much more space.
 - Existing stores reuse their driver. To select a different one, choose a fresh directory and pass `--storage-driver overlay2`, `--storage-driver fuse-overlayfs` or `--storage-driver vfs`. Explicit choices disable fallback. A full disk or unrelated startup error stops setup.
 
+### SSH and unreliable networks in V2.1.2
+
+- If SSH accepts a password but closes the session, check the container logs for `pam_open_session`. With `--ssh-loginuid auto`, a container with a different inherited audit UID probes the stock `pam_loginuid` rule separately. Only error 14 on that rule enables the session exception. This can leave the audit UID set to the launcher's UID, including 0. Authentication and the actual shell user stay unchanged.
+- Where per-user audit attribution is mandatory, create the container with `--ssh-loginuid strict`. A failed required rule then blocks login. If the PAM probe API is unavailable, the rule stays required. Custom rules and manual fixes are preserved. This includes manual changes in snapshots.
+- Full builds install a local Zsh configuration first. The shell loads only available plugins and does not run a network installer on login. Retry with `install_omz`, `install_zsh_plugins` or `install-conda` from a new Full home when the connection recovers. Reopen Zsh afterwards. Existing homes keep their startup files.
+- If external LLVM downloads fail, Ubuntu tries distribution Clang, then keeps GCC. An unverified Miniconda download is never executed. System Python remains available.
+- For offline use, keep the original `--storage-dir` and workspace. Use `--start` for a stopped managed environment, `-r` to create from a local image, or `--load FILE` for a trusted archive. Use `--engine start NAME` only for a verified legacy container without ownership labels. A fresh build still requires a base image and essential OS packages.
+
 ### Managing multiple environments in V2.1.1
 
 Named environments get a free SSH port by default. Use up to 63 lowercase letters, digits, underscores or hyphens, starting with a letter or digit. The name `homes` is reserved. Names select separate containers and mount directories. Omitting the name keeps the OS and mode defaults.
@@ -171,6 +179,7 @@ You can use the following options with `setup.sh`:
 | `-a, --ssh-bind-address IP` | Host SSH bind address, default `127.0.0.1` |
 | `-P, --ssh-host-port PORT` | Host SSH port, default `2222`, use `0` for a random port |
 | `--ssh-key FILE` | Mount an OpenSSH public key read-only |
+| `--ssh-loginuid auto/strict` | Check for inherited audit IDs or keep the required rule |
 | `--region auto/global/cn` | Select build source order |
 | `--base-image REF` | Use a specific base, including a private registry or digest |
 | `--snapshot REF` | Commit changes outside mounts to a local image |
@@ -322,7 +331,7 @@ The full mode container includes:
 
 ### Helper Commands (Full Mode Only)
 
-If Oh My Zsh didn't install (you'll see a message when you log in), you can use these commands:
+Retry optional downloads from Zsh when connectivity returns.
 
 ```shell
 # Install Oh My Zsh manually
@@ -394,6 +403,7 @@ Includes:
 
 ## 📝 Changelog
 
+- **2026-12-16** ([V2.1.2](docs/releases/V2.1.2.md)) SSH session handling, offline shell defaults and interactive login tests
 - **2026-12-15** ([V2.1.1](docs/releases/V2.1.1.md)) Environment ownership, rollback, named containers, cache management, GPU selection and CentOS fixes
 - **2026-12-15** ([V2.1.0](docs/releases/V2.1.0.md)) Persistent homes, project-local runtime storage and portable images
   - Select Docker or Podman and configure the workspace and SSH from the command line.

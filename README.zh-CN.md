@@ -27,6 +27,27 @@ This repository provides a highly customizable development container environment
 - Linux 上的 rootless Podman 将当前宿主机用户映射为容器内的 `sheen` (1000:1000)。在挂载目录中创建的文件归当前宿主机用户所有。
 - 项目独立 Docker 需要 Linux、root 权限和本机安装的 `dockerd`。普通用户可用本地 Podman。
 
+### 用 `dc` 管理项目 Docker
+
+**创建和启停环境用 `./setup.sh`，查看容器、镜像和日志用 `dc`。** 在宿主机的项目根目录，把下面的函数粘贴到当前 Bash 或 Zsh 终端。新开终端后需要重新定义。
+
+```bash
+dc() {
+    ./setup.sh -p docker --engine "$@"
+}
+```
+
+`dc ps -a` 等同于 `./setup.sh -p docker --engine ps -a`。首次调用会启动或复用项目独立的 Docker 服务，默认使用项目下的 `.runtime/`。直接运行 `docker` 可能连到宿主机的共享服务。
+
+```bash
+dc ps -a                                          # 查看容器名称和状态
+dc images                                         # 查看本地镜像
+dc system df                                      # 查看磁盘占用
+dc info --format '{{.Driver}} {{.DockerRootDir}}'  # 确认存储驱动和目录
+```
+
+如果创建环境时指定了 `--storage-dir DIR`，请在函数的 `--engine` 前加上相同的 `--storage-dir DIR`。路径不同会连接到另一个实例，容器列表可能为空。`dc` 直接转发 Docker 命令，绕过项目的容器归属检查。
+
 ### 运行时行为
 
 - 默认运行时优先级：`podman` → `docker`
@@ -258,28 +279,30 @@ docker login registry.example.com
 
 ### 容器管理
 
-```shell
+先定义上面的 [`dc` 函数](#用-dc-管理项目-docker)。以下示例使用未命名的 Ubuntu 24.04 Full 环境。
+
+```bash
 container_name=dev_ubuntu2404_full_sheen
 container_user_name=sheen
-./setup.sh -p docker --engine ps -a
-./setup.sh -p docker --engine logs "$container_name"
-./setup.sh -p docker --engine exec -it -u sheen "$container_name" zsh
-./setup.sh -p docker --engine stop "$container_name"
-./setup.sh -p docker --engine start "$container_name"
+dc ps -a
+dc logs "$container_name"
+dc exec -it -u sheen "$container_name" zsh
+./setup.sh -p docker -o ubuntu2404 --halt
+./setup.sh -p docker -o ubuntu2404 --start
 ./setup.sh -p docker -o ubuntu2404 -i
 ssh -p 2222 sheen@127.0.0.1
 ```
 
-使用 Podman 时，将 `-p docker` 改为 `-p podman`。
+使用 Podman 时，在函数定义和管理命令中将 `-p docker` 改为 `-p podman`。
 
 ### 文件传输
 
 ```shell
 # 从主机复制文件到容器
-./setup.sh -p docker --engine cp /path/to/local/file $container_name:/home/$container_user_name/
+dc cp /path/to/local/file $container_name:/home/$container_user_name/
 
 # 从容器复制文件到主机
-./setup.sh -p docker --engine cp $container_name:/home/$container_user_name/file /path/to/local/
+dc cp $container_name:/home/$container_user_name/file /path/to/local/
 ```
 
 ---

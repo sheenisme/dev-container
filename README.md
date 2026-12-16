@@ -27,6 +27,27 @@ A customized development container environment with pre-installed tools, designe
 - Rootless Podman on Linux maps your host account to `sheen` (1000:1000) inside the container. Files you create in the mounted directories belong to you on the host.
 - Project Docker requires Linux, root privileges and local `dockerd`. Non-root users can use local Podman.
 
+### Use `dc` for project Docker
+
+**Use `./setup.sh` to create, start and stop environments. Use `dc` to inspect containers, images and logs.** From the project root on the host, paste this function into Bash or Zsh. Define it again in each new terminal.
+
+```bash
+dc() {
+    ./setup.sh -p docker --engine "$@"
+}
+```
+
+`dc ps -a` runs `./setup.sh -p docker --engine ps -a`. The first call starts or reuses the project's Docker daemon, which stores data in `.runtime/` by default. Running `docker` directly may connect to a shared host daemon.
+
+```bash
+dc ps -a                                          # Container names and status
+dc images                                         # Local images
+dc system df                                      # Disk usage
+dc info --format '{{.Driver}} {{.DockerRootDir}}'  # Storage driver and directory
+```
+
+If you created the environment with `--storage-dir DIR`, add the same option and path before `--engine` in the function. A different path selects another instance and may show an empty container list. `dc` forwards Docker commands directly and bypasses the project's container ownership checks.
+
 ### Runtime behavior
 
 - Default runtime priority: `podman` → `docker`
@@ -258,28 +279,30 @@ Project code lives under `/data/sg/dev_ubuntu2404_full_sheen`, and the home unde
 
 ### Container Management
 
-```shell
+Define the [`dc` function](#use-dc-for-project-docker) above first. These examples use an unnamed Ubuntu 24.04 Full environment.
+
+```bash
 container_name=dev_ubuntu2404_full_sheen
 container_user_name=sheen
-./setup.sh -p docker --engine ps -a
-./setup.sh -p docker --engine logs "$container_name"
-./setup.sh -p docker --engine exec -it -u sheen "$container_name" zsh
-./setup.sh -p docker --engine stop "$container_name"
-./setup.sh -p docker --engine start "$container_name"
+dc ps -a
+dc logs "$container_name"
+dc exec -it -u sheen "$container_name" zsh
+./setup.sh -p docker -o ubuntu2404 --halt
+./setup.sh -p docker -o ubuntu2404 --start
 ./setup.sh -p docker -o ubuntu2404 -i
 ssh -p 2222 sheen@127.0.0.1
 ```
 
-For Podman, replace `-p docker` with `-p podman`.
+For Podman, replace `-p docker` with `-p podman` in both the function and the management commands.
 
 ### File Transfer
 
 ```shell
 # Copy files from host to container
-./setup.sh -p docker --engine cp /path/to/local/file $container_name:/home/$container_user_name/
+dc cp /path/to/local/file $container_name:/home/$container_user_name/
 
 # Copy files from container to host
-./setup.sh -p docker --engine cp $container_name:/home/$container_user_name/file /path/to/local/
+dc cp $container_name:/home/$container_user_name/file /path/to/local/
 ```
 
 ---

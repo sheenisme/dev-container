@@ -26,6 +26,10 @@ if [[ $mode == full ]]; then
     "$HOME/miniconda3/bin/conda" --version
     "$HOME/miniconda3/bin/python" -c 'import ssl, sys; print(sys.version)'
     test -s "$HOME/.zshrc"
+    zsh -n "$HOME/.zshrc"
+    grep -Fxq '# Custom terminal settings' "$HOME/.zshrc"
+    grep -Fxq '# Installation helper functions' "$HOME/.zshrc"
+    grep -Fxq 'bindkey -e' "$HOME/.zshrc_basic"
     TERM=xterm zsh -ic 'type install_omz && type install_zsh_plugins'
 else
     test ! -e "$HOME/miniconda3"

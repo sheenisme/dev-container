@@ -78,7 +78,7 @@ RUN chmod +x /home/${USER_NAME}/scripts/*.sh
 
 # Install Oh My Zsh and plugins (only in full mode with zsh)
 RUN if [ "${BUILD_MODE}" = "full" ] && command -v zsh >/dev/null 2>&1; then \
-    echo '# Basic zsh configuration\n\
+    printf '%b' '# Basic zsh configuration\n\
 bindkey -e\n\
 autoload -Uz compinit\n\
 compinit\n\
@@ -125,10 +125,10 @@ RUN if [ "$BUILD_MODE" = full ]; then install-conda; fi
 
 # Add terminal customizations (only in full mode with zsh)
 RUN if [ "${BUILD_MODE}" = "full" ] && command -v zsh >/dev/null 2>&1 && [ -f ~/.zshrc ]; then \
-    echo '\n# Custom terminal settings' >> ~/.zshrc && \
+    printf '\n# Custom terminal settings\n' >> ~/.zshrc && \
     echo 'export TERM="xterm-256color"' >> ~/.zshrc && \
     echo 'export LANG="en_US.UTF-8"' >> ~/.zshrc && \
-    echo '\n# Installation helper functions' >> ~/.zshrc && \
+    printf '\n# Installation helper functions\n' >> ~/.zshrc && \
     echo 'function install_omz() {' >> ~/.zshrc && \
     echo '  echo "Installing Oh My Zsh..."' >> ~/.zshrc && \
     echo '  sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"' >> ~/.zshrc && \

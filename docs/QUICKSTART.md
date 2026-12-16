@@ -53,15 +53,15 @@ ssh -p 2222 sheen@127.0.0.1
 
 Both the user home and project code persist under the repository’s `workspace/`. Runtime data lives in `.runtime/`. Use `./setup.sh -c` to preview paths.
 
+Use `-m slim` for a smaller base toolset. Use `--components` to verify optional Full tools.
+
 ### What's the Difference?
 
 | Feature | Full Mode | Minimal Mode |
 |---------|-----------|--------------|
 | **Shell** | ZSH + Oh My Zsh | Bash |
 | **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
-| **Python** | Miniconda | System Python3 |
-| **Build Time** | ~10-15 min | ~5-8 min |
-| **Image Size** | ~3–6 GB | ~1.5–3 GB |
+| **Python** | Miniconda (optional) | System Python3 |
 | **Use Case** | Full development | Quick dev/CI |
 
 ### Common Commands
@@ -79,8 +79,8 @@ Both the user home and project code persist under the repository’s `workspace/
 # Get container IP only
 ./setup.sh -i
 
-# Run existing container (no rebuild)
-./setup.sh -r
+# Start a stopped container
+./setup.sh --start
 ```
 
 ### Need Help?
@@ -139,15 +139,15 @@ ssh -p 2222 sheen@127.0.0.1
 
 主目录和项目代码都会保存在仓库内的 `workspace/`。运行时数据保存在 `.runtime/`，运行 `./setup.sh -c` 可查看路径。
 
+用 `-m slim` 选择基础工具集。用 `--components` 检查 Full 的实际安装情况。
+
 ### 有什么区别？
 
 | 功能 | 完整模式 | 精简模式 |
 |------|----------|----------|
 | **Shell** | ZSH + Oh My Zsh | Bash |
 | **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 版本 | ❌ |
-| **Python** | Miniconda | 系统 Python3 |
-| **构建时间** | ~10-15 分钟 | ~5-8 分钟 |
-| **镜像大小** | ~3–6 GB | ~1.5–3 GB |
+| **Python** | Miniconda (optional) | 系统 Python3 |
 | **使用场景** | 完整开发 | 快速开发/CI |
 
 ### 常用命令
@@ -165,8 +165,8 @@ ssh -p 2222 sheen@127.0.0.1
 # 仅获取容器 IP
 ./setup.sh -i
 
-# 运行已存在的容器（不重新构建）
-./setup.sh -r
+# 启动已停止的容器
+./setup.sh --start
 ```
 
 ### 需要帮助？
@@ -186,10 +186,8 @@ ssh -p 2222 sheen@127.0.0.1
 
 ### Container Already Exists
 ```bash
-# Remove old container first
-./setup.sh -s
-# Then build again
-./setup.sh -b
+# Keep the old environment and choose a new name
+./setup.sh --name another
 ```
 
 ### Network Issues

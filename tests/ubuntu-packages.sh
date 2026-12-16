@@ -54,3 +54,7 @@ BUILD_MODE=minimal run_group llvm
 if run_group unknown; then exit 1; fi
 [[ ! -s $TRACE ]]
 echo 'Ubuntu package tests passed'
+
+BUILD_MODE=slim run_group essential
+grep -q -- '--no-install-recommends' "$TRACE"
+if grep -Eq 'ffmpeg|imagemagick|libboost|openblas' "$TRACE"; then exit 1; fi

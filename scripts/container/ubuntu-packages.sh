@@ -18,10 +18,19 @@ if [[ $DISTRO_VERSION == 24.04 ]]; then ncurses=(libncurses-dev libtinfo6); fi
 python=(build-essential python3 python3-pip python3-dev libpython3-dev "${ncurses[@]}" libxml2-dev
     libopenblas-dev libffi-dev libssl-dev libjpeg-dev libboost-all-dev htop rsync)
 
+options=()
+if [[ $BUILD_MODE == slim ]]; then
+    options=(--no-install-recommends)
+    essential=(openssh-server sudo curl vim-tiny locales tzdata)
+    tools=(git)
+    development=(gcc g++ cmake make)
+    python=(python3)
+fi
+
 check_space() {
     # Query APT inside the build filesystem. The host workspace may be on a different disk.
     local plan required available
-    plan=$(LC_ALL=C apt-get -y --print-uris install "${essential[@]}" "${shell[@]}" "${tools[@]}" "${development[@]}" "${python[@]}")
+    plan=$(LC_ALL=C apt-get "${options[@]}" -y --print-uris install "${essential[@]}" "${shell[@]}" "${tools[@]}" "${development[@]}" "${python[@]}")
     required=$(awk '/^After this operation, [0-9.]+ MB of additional disk space/ {print int($4)}' <<< "$plan")
     available=$(df -Pk / | awk 'NR == 2 {print int($4 * 1024 / 1000000)}')
     if [[ -n $required && -n $available ]] && (( required > available )); then
@@ -87,7 +96,7 @@ esac
 if (( ${#packages[@]} == 0 )); then exit 0; fi
 
 # Retry only downloads. Never run a failing package configuration twice.
-if ! apt-get -y --download-only install "${packages[@]}"; then
+if ! apt-get "${options[@]}" -y --download-only install "${packages[@]}"; then
     current=$(cat /usr/local/share/dev-container/apt-region)
     case "$SOURCE_REGION:$current" in
         global:*) next=global ;;
@@ -96,6 +105,6 @@ if ! apt-get -y --download-only install "${packages[@]}"; then
     esac
     echo "APT download failed on $current. Refreshing $next repositories and retrying." >&2
     configure-sources "$next"
-    apt-get -y --download-only install "${packages[@]}"
+    apt-get "${options[@]}" -y --download-only install "${packages[@]}"
 fi
-apt-get -y --no-download install "${packages[@]}"
+apt-get "${options[@]}" -y --no-download install "${packages[@]}"

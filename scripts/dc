@@ -1,0 +1,36 @@
+#!/bin/bash
+set -eu
+root=$(dirname "$(dirname "$(realpath "$0")")")
+args=(-p docker)
+while (($#)); do
+    case $1 in
+        -p|--storage|--storage-dir|-w) args+=("$1" "${2:?Missing value}"); shift 2 ;;
+        *) break ;;
+    esac
+done
+case ${1:-help} in
+    help|-h|--help)
+        echo 'dc [-p docker|podman] [--storage-dir DIR] [-w DIR] COMMAND'
+        echo 'Managed: doctor, envs, shell NAME, start NAME, stop NAME, restart NAME, components NAME, repair-tools NAME'
+        echo 'Other commands go directly to the engine. Use dc engine CMD for raw access.'
+        echo 'Completion: source <(dc completion bash) or source <(dc completion zsh)' ;;
+    completion)
+        words='doctor envs shell start stop restart components repair-tools ps images logs engine info'
+        case ${2:-} in
+            bash) echo "complete -W '$words' dc" ;;
+            zsh) echo "compdef '_arguments \"1:command:($words)\"' dc" ;;
+            *) exit 2 ;;
+        esac ;;
+    doctor|envs)
+        action=$1; shift
+        if [[ $action == envs ]]; then action=list-envs; fi
+        exec "$root/setup.sh" "${args[@]}" "--$action" "$@" ;;
+    shell|start|stop|restart|components|repair-tools)
+        [[ $# == 2 ]] || { echo "Usage: dc $1 NAME" >&2; exit 2; }
+        action=$1
+        if [[ $action == stop ]]; then action=halt; fi
+        exec "$root/setup.sh" "${args[@]}" --name "$2" "--$action" ;;
+    *)
+        if [[ $1 == engine ]]; then shift; fi
+        exec "$root/setup.sh" "${args[@]}" --engine "$@" ;;
+esac

@@ -33,8 +33,13 @@ case "$1" in
         done ;;
 esac
 case "$1" in
+    build)
+        [[ $2 == --iidfile ]] || exit 2
+        echo "$NEW_ID" > "$3" ;;
     image)
-        if [[ $3 == --format ]]; then
+        if [[ $3 == --format && $4 == '{{.I'[dD]'}}' ]]; then
+            echo "${TAG_ID:-$NEW_ID}"
+        elif [[ $3 == --format ]]; then
             echo "ubuntu2404 full"
         elif [[ $3 == */library/* && $3 != "${CACHE:-}" ]]; then
             exit 1
@@ -55,7 +60,12 @@ case "$1" in
         echo "$project $owner $workspace $name" > "$HOME/identity"
         echo "$NEW_ID $name" > "$HOME/candidate"
         echo "$NEW_ID" ;;
-    container) cat "$HOME/identity" ;;
+    container)
+        case $4 in
+            *devcontainer.source*) echo original:full ;;
+            '{{.Image}}') echo "$NEW_ID" ;;
+            *) cat "$HOME/identity" ;;
+        esac ;;
     start) [[ ${FAIL_START:-} != 2 || $2 != "$NEW_ID" ]] ;;
     rm) if [[ $3 == "$NEW_ID" ]]; then rm -f "$HOME/candidate"; fi ;;
     cp)
@@ -143,6 +153,7 @@ absent 'HOST_USER_ID'
 home="$tmp/one dir/homes/dev_ubuntu2404_full_sheen"
 has "$home:/home/sheen"
 has 'docker cp seed-container:/home/sheen/.'
+has "docker create $NEW_ID"
 has 'docker rm -v seed-container'
 [[ -d $home/miniconda3 && -f $home/.ssh/authorized_keys ]]
 [[ $(stat -c %a "$home/.ssh") == 700 ]]
@@ -258,10 +269,26 @@ system_setup "${managed[@]}" --restart >/dev/null
 system_setup "${managed[@]}" -s >/dev/null
 has "docker restart $OLD_ID"
 has "docker rm -fv $OLD_ID"
+system_setup -p docker -w "$tmp/five" --name "$EXISTING" --save "$tmp/named.tar" >/dev/null
+has "docker save original:full"
+TAG_ID=$OLD_ID reject -p docker -w "$tmp/five" --name "$EXISTING" --push repo/other:v2
+: > "$TRACE"
+reject "${managed[@]}" -b </dev/null
+absent 'docker build'
 unset EXISTING
 reject -p docker --name '../foo' -c
 reject -p docker --name homes -c
 reject -p docker --gpu 0,x -c
+reject -p docker --gpu all -b -w "$tmp/unavailable"
+reject -p docker --device /dev/does-not-exist -b -w "$tmp/unavailable"
+reject -p docker --ascend 99999 -b -w "$tmp/unavailable"
+absent 'docker build'
+[[ ! -d $tmp/unavailable ]]
+system_setup -p docker --device /dev/null --device /dev/zero -m slim -w "$tmp/slim" -r >/dev/null
+has '--device /dev/null --device /dev/zero'
+./setup.sh --install-cli >/dev/null
+(cd / && "$HOME/.local/bin/dc" --storage system ps)
+has 'docker ps'
 reject -p docker --gpu all -w "$tmp/gpu" -r
 : > "$TRACE"
 NVIDIA=yes system_setup -p docker --gpu 0,2 --name gpu-train -w "$tmp/exp" -r >/dev/null

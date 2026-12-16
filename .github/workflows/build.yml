@@ -1,4 +1,4 @@
-name: Podman Development Container CI
+name: Development Container CI
 
 on:
   push:
@@ -15,14 +15,70 @@ env:
   # CI environment variable to control script behavior
   CI: true
 
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          build=true
+          if git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1 &&
+             git diff --quiet "$BASE" HEAD -- . ':(exclude)docs/**' ':(exclude)README*.md'; then
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - name: Validate scripts and run offline tests once
+        run: |
+          test -x setup.sh && test -x scripts/dc
+          test "$(./setup.sh --version)" = "V$(cat VERSION)"
+          for file in scripts/container/*.sh; do test -x "$file"; done
+          for file in setup.sh scripts/dc scripts/*.sh scripts/container/*.sh tests/*.sh tests/*.bash; do bash -n "$file"; done
+          for suite in tests/*.sh; do bash "$suite"; done
+
+  docker:
+    needs: checks
+    if: needs.checks.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native Docker slim build and smoke test
+        run: |
+          ctl() { ./setup.sh -p docker --storage system --name smoke -m slim -o ubuntu2404 "$@"; }
+          trap 'ctl -s' EXIT
+          ctl -b
+          ctl --components
+          ctl --engine exec -i -u sheen smoke bash -s -- slim < tests/container-check.bash
+          ctl --engine image inspect --format '{{.Size}}' "dev_ubuntu2404_slim_$(whoami)-smoke"
+
   build-and-test:
+    needs: checks
+    if: needs.checks.outputs.build == 'true'
     runs-on: ubuntu-latest
     
     strategy:
       fail-fast: false
       matrix:
         include:
+          - os_version: ubuntu2404
+            build_mode: slim
+            display_name: "Ubuntu 24.04 (Slim)"
+          - os_version: centos8
+            build_mode: slim
+            display_name: "CentOS Stream 8 (Slim)"
           # Ubuntu 20.04 - Minimal mode
           - os_version: ubuntu2004
             build_mode: minimal
@@ -79,16 +135,6 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
       
-    - name: Validate shared container scripts
-      run: |
-        test -x setup.sh
-        test -f scripts/set_proxy.sh
-        test "$(./setup.sh --version)" = "V$(cat VERSION)"
-        for script in scripts/container/*.sh; do
-          test -x "$script"
-          bash -n "$script"
-        done
-
     - name: Set up Podman environment
       run: |
         sudo apt-get update
@@ -110,11 +156,6 @@ jobs:
         # Show available disk space
         df -h
         
-    - name: Test setup options and migration commands
-      run: |
-        for script in setup.sh scripts/*.sh tests/*.sh tests/*.bash; do bash -n "$script"; done
-        for suite in tests/*.sh; do bash "$suite"; done
-
     - name: Check isolated Docker startup without building an image
       if: github.event_name == 'push' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
       run: |
@@ -293,7 +334,7 @@ jobs:
         }
         trap cleanup EXIT
         name="${{ steps.build_and_run.outputs.container_name }}"
-        image=$(./setup.sh -p podman --engine inspect -f '{{.ImageName}}' "$name")
+        image=$(./setup.sh -p podman --engine inspect -f '{{index .Config.Labels "devcontainer.source"}}' "$name")
         ./setup.sh -p podman --engine save --format docker-archive -o "$RUNNER_TEMP/ssh-image.tar" "$image"
         project_docker --ssh-key "$RUNNER_TEMP/dev-container-key.pub" --load "$RUNNER_TEMP/ssh-image.tar"
         project_docker --engine exec -u sheen ssh-test sh -ec '

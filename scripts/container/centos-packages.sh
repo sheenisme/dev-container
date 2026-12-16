@@ -19,6 +19,14 @@ install_optional() {
     done
 }
 
+if [[ $BUILD_MODE == slim ]]; then
+    case "${1:-}" in
+        tools) yum install -y git; exit ;;
+        development) yum install -y gcc gcc-c++ "$cmake" make; exit ;;
+        python) yum install -y python3; exit ;;
+    esac
+fi
+
 case "${1:-}" in
     essential)
         yum install -y epel-release

@@ -16,6 +16,12 @@ env_name=""
 replace=false
 dry_run=false
 gpu=none
+ascend=none
+devices=()
+strict_tools=false
+check_network=false
+source "$project_dir/scripts/devices.sh"
+source "$project_dir/scripts/doctor.sh"
 
 # Operating System Configuration
 declare -A OS_CONFIGS=(
@@ -28,7 +34,7 @@ declare -A OS_CONFIGS=(
 
 # Default configuration
 os_version="ubuntu2204"    # Default OS version
-build_mode="full"          # Default build mode: minimal or full
+build_mode="full"          # Default build mode: slim, minimal or full
 
 # Auto-detect configuration variables
 host_user_name=$(whoami)                          # Auto-detect current user
@@ -65,12 +71,19 @@ Usage: $0 [OPTIONS] [ACTION]
 
 Options:
   -o, --os VERSION         ubuntu2004, ubuntu2204 (default), ubuntu2404, centos7, centos8
-  -m, --mode MODE          minimal or full (default)
+  -m, --mode MODE          slim, minimal or full (default)
   -p, --container-runtime RUNTIME
                            docker or podman (prefer podman when installed)
       --name NAME          Environment name, with separate home, code and image tag
       --replace            Replace an owned container without prompting, with rollback
       --gpu SELECTOR       none (default), auto, all or comma-separated NVIDIA indices
+      --ascend SELECTOR    none (default), auto, all or Ascend IDs such as 0,2
+      --device /dev/PATH   Pass a local device node (repeatable)
+      --strict-tools       Require Full components when building
+      --doctor             Offline host diagnostics (add --check-network for HTTP probes)
+      --install-cli        Install dc in ~/.local/bin for this checkout
+      --components         Show installed tools in a running environment
+      --repair-tools       Retry missing Full home tools in a running environment
   -w, --workspace-dir DIR  Host root for homes and code (default: $project_dir/workspace)
       --storage MODE       project (default) or system (use existing service)
       --storage-dir DIR    Private project storage base (default: $project_dir/.runtime)
@@ -157,6 +170,8 @@ show_config() {
     echo "  Image name: $image_name"
     echo "  Container name: $container_name"
     echo "  NVIDIA GPUs: $gpu"
+    echo "  Ascend NPUs: $ascend"
+    echo "  Other devices: ${devices[*]:-none}"
     echo "  Container user: $container_user_name"
     if [[ -n $http_proxy ]]; then echo "  HTTP proxy configured"; fi
     if [[ -n $https_proxy ]]; then echo "  HTTPS proxy configured"; fi
@@ -175,7 +190,7 @@ initialize_home() (
 
     log "Initializing $container_home_dir from $image_name"
     staging=$(mktemp -d "$workspace_dir/homes/.init.XXXXXXXX")
-    seed=$("${engine[@]}" create "$image_name")
+    seed=$("${engine[@]}" create "$image_id")
     [[ -n $seed ]] || die "Could not create the home initialization container"
     "${engine[@]}" cp "$seed:/home/$container_user_name/." "$staging"
     [[ ! -L $staging/.ssh && ! -L $staging/workspace ]] || die "Unexpected symlink in image home"
@@ -242,10 +257,14 @@ select_base_image() {
 }
 
 build_image() {
+    iid=$(mktemp -d)
+    trap 'rm -f -- "$iid/image"; rmdir -- "$iid"' EXIT
     select_base_image
     log "Building $image_name from $base_image"
     # Build arguments
     build_args=(
+        --iidfile "$iid/image"
+        --build-arg "STRICT_TOOLS=$strict_tools"
         --build-arg "BASE_IMAGE=${base_image}"
         --build-arg "DISTRO_NAME=${distro_name}"
         --build-arg "DISTRO_VERSION=${distro_version}"
@@ -276,6 +295,7 @@ build_image() {
 
     # Build container image
     if "${engine[@]}" build "${build_args[@]}" "$project_dir"; then
+        image_id=$(cat "$iid/image")
         log "Container image built successfully"
     else
         error "Container build failed"
@@ -285,8 +305,8 @@ build_image() {
 
 # Function to run Docker container
 run_container() {
-    local current_id label
-    "${engine[@]}" image inspect "$image_name" >/dev/null || die "Missing local image: $image_name"
+    local current_id label image_id=${resolved_id:-}
+
     if [ -n "$ssh_key" ]; then
         [[ -f $ssh_key && -r $ssh_key ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$ssh_key" ||
             die "--ssh-key requires an OpenSSH public key file"
@@ -300,6 +320,16 @@ run_container() {
         [[ $REPLY =~ ^[Yy]$ ]] || exit 0
     fi
 
+    case $action in
+        build) prepare_devices; build_image ;;
+        run) prepare_devices ;;
+        pull|load)
+            if [[ -n $env_name ]]; then import_image; image_id=$resolved_id; fi ;;
+    esac
+    if [[ -z $image_id ]]; then
+        image_id=$("${engine[@]}" image inspect --format "$image_id_format" "$image_name") || die "Missing local image: $image_name"
+    fi
+    [[ $image_id =~ ^(sha256:)?[a-f0-9]{64}$ ]] || die "Invalid image ID"
     # Finish initialization before removing a previous container.
     ensure_workspace
     log "Running container: $container_name via $container_runtime"
@@ -322,6 +352,7 @@ run_container() {
     fi
     run_args=(
         --cap-add=SYS_PTRACE
+        --label "devcontainer.source=$image_name"
         --label "devcontainer.environment=$container_name"
         --label "devcontainer.version=$version"
         --name="$container_name"
@@ -369,9 +400,12 @@ PYPORT
     fi
 
     for label in "${scope[@]}"; do run_args+=(--label "$label"); done
-    gpu_args
+    run_args+=("${device_args[@]}")
     replace_container
     log "Container successfully created and started"
+    if [[ $action == build ]]; then
+        "${engine[@]}" exec -u "$container_user_name" "$container_name" dev-components "$build_mode" || warn "Component report unavailable"
+    fi
     if [[ -z $ssh_key ]]; then
         printf '[INFO] Set the SSH and sudo password with: '
         printf '%q ' "${engine[@]}" exec -it "$container_name" passwd "$container_user_name"
@@ -443,14 +477,15 @@ manage_environment() {
 
 validate_config() {
     [[ -n ${OS_CONFIGS[$os_version]:-} ]] || die "Invalid OS version: $os_version"
-    [[ $build_mode == minimal || $build_mode == full ]] || die "Invalid build mode: $build_mode"
+    [[ $build_mode == slim || $build_mode == minimal || $build_mode == full ]] || die "Invalid build mode: $build_mode"
 }
 
 # Use image metadata, never the source host's username or workspace path.
 use_portable_image() {
     local metadata source_os source_mode
+    resolved_id=$("${engine[@]}" image inspect --format "$image_id_format" "$1")
     metadata=$("${engine[@]}" image inspect --format \
-        '{{index .Config.Labels "devcontainer.os"}} {{index .Config.Labels "devcontainer.mode"}}' "$1")
+        '{{index .Config.Labels "devcontainer.os"}} {{index .Config.Labels "devcontainer.mode"}}' "$resolved_id")
     read -r source_os source_mode <<< "$metadata"
     [[ -n $source_os && -n $source_mode ]] || die "Missing dev-container labels. Rebuild the source image with this setup.sh."
     [[ -z $requested_os || $requested_os == "$source_os" ]] || die "Image OS is $source_os"
@@ -460,6 +495,34 @@ use_portable_image() {
     validate_config
     environment_identity
     image_name=$1
+}
+
+# A tag can be reused by another build. Never silently export a different image.
+resolve_export() {
+    local tagged_id
+    if [[ -n $env_name && -z $image_override ]]; then
+        require_container
+        source_id=$("${engine[@]}" container inspect --format '{{.Image}}' "$current_id")
+        image_name=$("${engine[@]}" container inspect --format '{{index .Config.Labels "devcontainer.source"}}' "$current_id")
+        if [[ -z $image_name || $image_name == '<no value>' ]]; then
+            image_name=$("${engine[@]}" container inspect --format '{{.Config.Image}}' "$current_id")
+        fi
+        [[ -n $image_name && $image_name != -* ]] || die "Specify --image REF"
+        tagged_id=$("${engine[@]}" image inspect --format "$image_id_format" "$image_name") || die "Missing original tag. Specify --image REF"
+        [[ -n $source_id && ${source_id#sha256:} == "${tagged_id#sha256:}" ]] || die "Source tag changed. Specify --image REF explicitly"
+    fi
+    log "Source image: $image_name"
+}
+
+export_image() {
+    local source_id=""
+    resolve_export
+    if [[ $action == save ]]; then
+        save_image "$target"
+    else
+        if [[ $image_name != "$target" ]]; then "${engine[@]}" tag "${source_id:-$image_name}" "$target"; fi
+        "${engine[@]}" push "$target"
+    fi
 }
 
 save_image() {
@@ -493,6 +556,16 @@ set_action() {
     target=${2:-}
 }
 
+import_image() {
+    prepare_devices
+    if [[ $action == pull ]]; then
+        "${engine[@]}" pull "$target"
+        use_portable_image "$target"
+    else
+        load_image "$target"
+    fi
+}
+
 action=""
 requested_os=""
 requested_mode=""
@@ -507,6 +580,9 @@ while (($#)); do
         -c|--config) set_action config ;;
         --version) echo "V$version"; exit 0 ;;
         --replace) replace=true ;;
+        --doctor|--install-cli|--components|--repair-tools) set_action "${1#--}" ;;
+        --check-network) check_network=true ;;
+        --strict-tools) strict_tools=true ;;
         --dry-run) dry_run=true ;;
         --list-envs|--list-images|--disk-usage|--clean-cache|--start|--halt|--restart|--shell|--logs)
             set_action "${1#--}" ;;
@@ -518,7 +594,7 @@ while (($#)); do
             [[ $# -gt 0 && $1 != -* ]] || die "Expected --engine COMMAND [ARGS...]"
             break ;;
         -o|--os|-m|--mode|-p|--container-runtime|-w|--workspace-dir|-a|--ssh-bind-address|-P|--ssh-host-port|\
-        --name|--gpu|--storage|--storage-dir|--storage-driver|--ssh-key|--ssh-loginuid|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
+        --name|--gpu|--ascend|--device|--storage|--storage-dir|--storage-driver|--ssh-key|--ssh-loginuid|--base-image|--region|--image|--snapshot|--save|--load|--push|--pull)
             [[ -n ${2:-} && $2 != -* ]] || die "Missing value for $1"
             case "$1" in
                 -o|--os) requested_os=$2; os_version=$2 ;;
@@ -529,6 +605,8 @@ while (($#)); do
                 -P|--ssh-host-port) ssh_host_port=$2; port_requested=true ;;
                 --name) env_name=$2 ;;
                 --gpu) gpu=$2 ;;
+                --ascend) ascend=$2 ;;
+                --device) devices+=("$2") ;;
                 --storage) storage=$2 ;;
                 --storage-dir) storage_dir=$2 ;;
                 --storage-driver)
@@ -561,6 +639,9 @@ if [[ -n $env_name ]]; then
     [[ $env_name =~ ^[a-z0-9][a-z0-9_-]{0,62}$ && $env_name != homes ]] || die "Invalid environment name"
     if [[ -z ${port_requested:-} ]]; then ssh_host_port=0; fi
 fi
+[[ $ascend =~ ^(none|auto|all|[0-9]+(,[0-9]+)*)$ ]] || die "Invalid Ascend selector"
+[[ $strict_tools == false || ( $action == build && $build_mode == full ) ]] || die "--strict-tools requires a full build"
+[[ $check_network == false || $action == doctor ]] || die "--check-network requires --doctor"
 [[ $gpu =~ ^(none|auto|all|[0-9]+(,[0-9]+)*)$ ]] || die "Invalid GPU selector"
 [[ $dry_run == false || $action == clean-cache ]] || die "--dry-run requires --clean-cache"
 [[ $action != clean-cache || $storage == project ]] || die "No cleanup on system storage"
@@ -594,6 +675,8 @@ environment_identity
 [[ $storage == project || $storage == system ]] || die "Invalid storage: $storage"
 storage_dir=$(realpath -m -- "$storage_dir")
 [[ $storage_dir != *:* && $storage_dir != / ]] || die "Invalid storage directory"
+image_id_format='{{.Id}}'
+if [[ $container_runtime == podman ]]; then image_id_format='{{.ID}}'; fi
 runtime_paths
 if [[ -n $storage_driver && $private_docker != true ]]; then
     die "--storage-driver requires -p docker --storage project"
@@ -601,6 +684,17 @@ fi
 storage_driver=${storage_driver:-auto}
 if [[ $action == config ]]; then show_config; exit 0; fi
 if [[ $action == daemon-stop && $private_docker != true ]]; then die "--daemon-stop requires -p docker --storage project"; fi
+if [[ $action == doctor ]]; then
+    doctor https://registry.hub.docker.com/ https://github.com/ https://repo.anaconda.com/miniconda/
+    exit 0
+fi
+if [[ $action == install-cli ]]; then
+    mkdir -p "$HOME/.local/bin"
+    dest="$HOME/.local/bin/dc"
+    [[ $(readlink "$dest" || true) == "$project_dir/scripts/dc" ]] || ln -sT "$project_dir/scripts/dc" "$dest"
+    log "Installed $dest. Add ~/.local/bin to PATH and remove any older dc shell function."
+    exit 0
+fi
 prepare_runtime
 if [[ $action == daemon-stop ]]; then exit 0; fi
 if [[ $action == engine ]]; then exec "${engine[@]}" "$@"; fi
@@ -611,22 +705,20 @@ case $action in
     disk-usage) disk_usage; exit 0 ;;
     clean-cache) clean_cache; exit 0 ;;
     start|halt|restart|snapshot) with_environment_lock manage_environment; exit 0 ;;
-    shell|logs)
+    shell|logs|components|repair-tools)
         require_container
         case $action in
+            components|repair-tools)
+                mode=$("${engine[@]}" inspect -f '{{index .Config.Labels "build_mode"}}' "$current_id")
+                "${engine[@]}" exec -u "$container_user_name" "$current_id" dev-components "$mode" "$action" ;;
             shell) "${engine[@]}" exec -it -u "$container_user_name" "$current_id" bash -l ;;
             logs) "${engine[@]}" logs --tail 200 "$current_id" ;;
         esac
         exit 0 ;;
-    build) show_config; build_image ;;
+    build) show_config ;;
     run) if [[ -n $image_override ]]; then use_portable_image "$image_name"; fi ;;
-    pull) "${engine[@]}" pull "$target"; use_portable_image "$target" ;;
-    load) load_image "$target" ;;
-    save) save_image "$target"; exit 0 ;;
-    push)
-        if [[ $image_name != "$target" ]]; then "${engine[@]}" tag "$image_name" "$target"; fi
-        "${engine[@]}" push "$target"
-        exit 0 ;;
+    pull|load) if [[ -z $env_name ]]; then import_image; fi ;;
+    save|push) with_environment_lock export_image; exit 0 ;;
     ip) query_ip; exit 0 ;;
     stop) with_environment_lock stop_container; exit 0 ;;
 esac

@@ -29,24 +29,40 @@ This repository provides a highly customizable development container environment
 
 ### 用 `dc` 管理项目 Docker
 
-**创建和启停环境用 `./setup.sh`，查看容器、镜像和日志用 `dc`。** 在宿主机的项目根目录，把下面的函数粘贴到当前 Bash 或 Zsh 终端。新开终端后需要重新定义。
+[V2.2.0 更新说明](docs/releases/V2.2.0.md)
+
+在仓库根目录可选安装 `dc`。它会在 `~/.local/bin` 创建指向当前仓库的链接。把该目录加入 PATH，移除旧的同名 Shell 函数。也可以直接运行 `./scripts/dc`。
 
 ```bash
-dc() {
-    ./setup.sh -p docker --engine "$@"
-}
+./setup.sh --install-cli
+dc doctor
+dc ps -a
+dc images
+dc system df
+dc --storage-dir /data/private-runtime ps
+dc -p podman envs
+dc shell research
+dc stop research
+dc start research
+dc components research
+dc repair-tools research
 ```
 
-`dc ps -a` 等同于 `./setup.sh -p docker --engine ps -a`。首次调用会启动或复用项目独立的 Docker 服务，默认使用项目下的 `.runtime/`。直接运行 `docker` 可能连到宿主机的共享服务。
+在 Bash 或 Zsh 中运行 `source <(dc completion bash)` 或 `source <(dc completion zsh)` 启用补全。默认选择项目 Docker，沿用创建时的存储和工作区参数。`stop` 保留容器。管理命令检查归属，`dc engine CMD` 和直接转发的命令（包括 logs）绕过归属检查。
+
+### 设备、诊断与构建模式
 
 ```bash
-dc ps -a                                          # 查看容器名称和状态
-dc images                                         # 查看本地镜像
-dc system df                                      # 查看磁盘占用
-dc info --format '{{.Driver}} {{.DockerRootDir}}'  # 确认存储驱动和目录
+./setup.sh -p docker --doctor
+./setup.sh -p docker --name npu --ascend 0,2 -o ubuntu2404
+./setup.sh -p docker --name npu --engine exec npu npu-smi info
+./setup.sh -p docker --name custom -m slim --device /dev/dri/renderD128
+./setup.sh -p docker --name npu --save npu.tar
 ```
 
-如果创建环境时指定了 `--storage-dir DIR`，请在函数的 `--engine` 前加上相同的 `--storage-dir DIR`。路径不同会连接到另一个实例，容器列表可能为空。`dc` 直接转发 Docker 命令，绕过项目的容器归属检查。
+- `--ascend none|auto|all|0,2` 默认关闭。挂载选定的 davinci 节点及 davinci_manager、devmm_svm、hisi_hdc，共享只读驱动库和可用的 npu-smi。auto 在无卡时跳过。需要兼容的本机驱动及设备访问权限，CANN 工具包需另装。容器内设备可见性取决于宿主机驱动。仅对可信环境授权。`--gpu` 继续支持 NVIDIA，`--device` 可重复传入本地设备路径。
+- `--doctor` 离线检查，添加 `--check-network` 才会访问外部站点。命名环境的 `--save` 和 `--push` 会核对原镜像。标签已变时请用 `--image REF` 显式指定。
+- `slim` 保留 SSH、Git、GCC/G++、CMake、Make 和系统 Python。minimal 仍包含扩展开发库。Full 默认尽力安装可选工具。用 `--strict-tools` 要求构建时组件检查通过。新版运行中容器用 `--components` 查看实际结果，`--repair-tools` 联网重试缺失的 Full 主目录工具。系统工具缺失时重建镜像。已有主目录会覆盖镜像内的用户配置。
 
 ### 运行时行为
 
@@ -158,7 +174,7 @@ chmod +x setup.sh
 
 ### 构建模式
 
-项目支持两种构建模式：
+项目支持三种构建模式，slim 为基础工具集。其余两种如下。
 
 - **full（完整模式）**（默认）：包含所有开发工具
   - LLVM/Clang 工具链（Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18）
@@ -190,9 +206,9 @@ chmod +x setup.sh
 | 参数 | 说明                           |
 |------|--------------------------------|
 | `-o OS_VERSION` | 指定操作系统版本（见上表） |
-| `-m MODE` | 构建模式：`minimal` 或 `full`（默认：full） |
+| `-m MODE` | 构建模式：`slim`、`minimal` 或 `full`（默认：full） |
 | `-b` | 构建镜像、启动容器并显示 IP    |
-| `-r` | 仅启动容器并显示 IP（跳过构建）|
+| `-r` | 从本地镜像新建容器，恢复已停止的容器用 `--start`|
 | `-i` | 仅显示容器 IP                  |
 | `-s` | 停止并删除容器                 |
 | `-c` | 显示当前配置信息               |
@@ -279,7 +295,7 @@ docker login registry.example.com
 
 ### 容器管理
 
-先定义上面的 [`dc` 函数](#用-dc-管理项目-docker)。以下示例使用未命名的 Ubuntu 24.04 Full 环境。
+先安装上面的 [`dc` 命令](#用-dc-管理项目-docker)。以下示例使用未命名的 Ubuntu 24.04 Full 环境。
 
 ```bash
 container_name=dev_ubuntu2404_full_sheen
@@ -293,7 +309,7 @@ dc exec -it -u sheen "$container_name" zsh
 ssh -p 2222 sheen@127.0.0.1
 ```
 
-使用 Podman 时，在函数定义和管理命令中将 `-p docker` 改为 `-p podman`。
+使用 Podman 时，用 dc -p podman，并在管理命令中将 `-p docker` 改为 `-p podman`。
 
 ### 文件传输
 
@@ -332,10 +348,8 @@ cd scripts
 |------|----------|----------|
 | Shell | ZSH + Oh My Zsh | Bash |
 | LLVM/Clang | ✅ Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18 | ❌ |
-| Python 发行版 | Miniconda | 系统 Python 3 |
+| Python 发行版 | Miniconda（可选） | 系统 Python 3 |
 | 开发工具 | 完整套装 | 仅必要工具（gcc、git、cmake） |
-| 镜像大小 | 较大（~3–6 GB） | 较小（~1.5–3 GB） |
-| 构建时间 | 较长（~10-15分钟） | 较快（~5-8分钟） |
 
 ### 完整模式功能
 
@@ -435,7 +449,7 @@ install_zsh_plugins
 - **2026-01-29**：(V2.0.0) 增加多操作系统支持和构建模式
   - 支持 Ubuntu 20.04、22.04、24.04
   - 支持 CentOS 7、Stream 8
-  - 两种构建模式：精简模式和完整模式
+  - 三种构建模式，slim 为基础工具集。其余两种如下。精简模式和完整模式
   - 通过命令行参数灵活配置
 - **2025-05-30**：(V0.1.1) 修复工作区挂载问题并增强 ZSH 配置的可靠性
 - **2025-05-29**：(V0.1.0) 首次发布

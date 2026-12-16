@@ -29,24 +29,40 @@ A customized development container environment with pre-installed tools, designe
 
 ### Use `dc` for project Docker
 
-**Use `./setup.sh` to create, start and stop environments. Use `dc` to inspect containers, images and logs.** From the project root on the host, paste this function into Bash or Zsh. Define it again in each new terminal.
+[V2.2.0 release notes](docs/releases/V2.2.0.md)
+
+Optionally install `dc` from the repository root. Add `~/.local/bin` to PATH and remove any old dc shell function. The symlink follows this checkout. You can also run `./scripts/dc` directly.
 
 ```bash
-dc() {
-    ./setup.sh -p docker --engine "$@"
-}
+./setup.sh --install-cli
+dc doctor
+dc ps -a
+dc images
+dc system df
+dc --storage-dir /data/private-runtime ps
+dc -p podman envs
+dc shell research
+dc stop research
+dc start research
+dc components research
+dc repair-tools research
 ```
 
-`dc ps -a` runs `./setup.sh -p docker --engine ps -a`. The first call starts or reuses the project's Docker daemon, which stores data in `.runtime/` by default. Running `docker` directly may connect to a shared host daemon.
+Run `source <(dc completion bash)` or `source <(dc completion zsh)` for completion. Default is project Docker. Reuse your original storage and workspace options. Managed commands check ownership and stop preserves the container. Raw commands including logs and `dc engine CMD` bypass ownership checks.
+
+### Devices, diagnostics and build modes
 
 ```bash
-dc ps -a                                          # Container names and status
-dc images                                         # Local images
-dc system df                                      # Disk usage
-dc info --format '{{.Driver}} {{.DockerRootDir}}'  # Storage driver and directory
+./setup.sh -p docker --doctor
+./setup.sh -p docker --name npu --ascend 0,2 -o ubuntu2404
+./setup.sh -p docker --name npu --engine exec npu npu-smi info
+./setup.sh -p docker --name custom -m slim --device /dev/dri/renderD128
+./setup.sh -p docker --name npu --save npu.tar
 ```
 
-If you created the environment with `--storage-dir DIR`, add the same option and path before `--engine` in the function. A different path selects another instance and may show an empty container list. `dc` forwards Docker commands directly and bypasses the project's container ownership checks.
+- `--ascend none|auto|all|0,2` defaults to none. It passes selected davinci nodes plus davinci_manager, devmm_svm and hisi_hdc, read-only driver libraries and npu-smi when available. Auto skips absent cards. Use compatible local drivers and device permissions. Install CANN separately. Host drivers determine visibility. Grant access only to trusted environments. Keep using `--gpu` for NVIDIA or repeat `--device` for local device nodes.
+- `--doctor` works offline. Add `--check-network` for external probes. Named `--save` and `--push` verify the original source. Pass `--image REF` explicitly if tags have changed.
+- Slim includes SSH, Git, GCC/G++, CMake, Make and system Python. Minimal retains additional development libraries. Optional Full tools are best effort unless `--strict-tools` is set at build time. On new running images use `--components` to check actual availability and `--repair-tools` to retry missing Full home downloads. Rebuild for system tools. Existing homes override image defaults.
 
 ### Runtime behavior
 
@@ -158,7 +174,7 @@ chmod +x setup.sh
 
 ### Build Modes
 
-The project supports two build modes:
+The project supports three build modes. Slim provides the basics. The other two are listed below.
 
 - **full** (default): Includes all development tools
   - LLVM/Clang toolchain (20 on Ubuntu 24.04, 18 on older Ubuntu versions)
@@ -190,9 +206,9 @@ You can use the following options with `setup.sh`:
 | Option | Description                                 |
 |--------|---------------------------------------------|
 | `-o OS_VERSION` | Specify OS version (see table above) |
-| `-m MODE` | Build mode: `minimal` or `full` (default: full) |
+| `-m MODE` | Build mode: `slim`, `minimal` or `full` (default: full) |
 | `-b`   | Build image, run container, and show IP     |
-| `-r`   | Run container and show IP (skip build)      |
+| `-r`   | Create from a local image. Use `--start` to resume      |
 | `-i`   | Show container IP only                      |
 | `-s`   | Stop and remove the container               |
 | `-c`   | Show current configuration                  |
@@ -279,7 +295,7 @@ Project code lives under `/data/sg/dev_ubuntu2404_full_sheen`, and the home unde
 
 ### Container Management
 
-Define the [`dc` function](#use-dc-for-project-docker) above first. These examples use an unnamed Ubuntu 24.04 Full environment.
+Install the [`dc` command](#use-dc-for-project-docker) above first. These examples use an unnamed Ubuntu 24.04 Full environment.
 
 ```bash
 container_name=dev_ubuntu2404_full_sheen
@@ -293,7 +309,7 @@ dc exec -it -u sheen "$container_name" zsh
 ssh -p 2222 sheen@127.0.0.1
 ```
 
-For Podman, replace `-p docker` with `-p podman` in both the function and the management commands.
+For Podman, replace `-p docker` with `-p podman` in the management commands and use dc -p podman.
 
 ### File Transfer
 
@@ -332,10 +348,8 @@ cd scripts
 |---------|-----------|--------------|
 | Shell | ZSH with Oh My Zsh | Bash |
 | LLVM/Clang | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
-| Python Distribution | Miniconda | System Python 3 |
+| Python Distribution | Miniconda (optional) | System Python 3 |
 | Development Tools | Complete set | Essential only (gcc, git, cmake) |
-| Image Size | Larger (~3–6 GB) | Smaller (~1.5–3 GB) |
-| Build Time | Longer (~10-15 min) | Faster (~5-8 min) |
 
 ### Full Mode Features
 

@@ -4,7 +4,6 @@ ARG BASE_IMAGE=docker.io/library/ubuntu:22.04
 FROM ${BASE_IMAGE}
 
 ARG USER_NAME=sheen
-ARG BUILD_MODE=full
 ARG SOURCE_REGION=auto
 ENV DEV_USER=${USER_NAME}
 
@@ -31,6 +30,7 @@ RUN case "$SOURCE_REGION" in \
 
 # Only changes to the selected distribution invalidate these package layers.
 COPY scripts/container/${DISTRO_NAME}-packages.sh /usr/local/bin/${DISTRO_NAME}-packages
+ARG BUILD_MODE=full
 RUN "${DISTRO_NAME}-packages" essential && rm -f /etc/ssh/ssh_host_*
 RUN "${DISTRO_NAME}-packages" shell
 RUN "${DISTRO_NAME}-packages" tools
@@ -88,6 +88,10 @@ COPY scripts/container/install-conda.sh /usr/local/bin/install-conda
 RUN if [ "$BUILD_MODE" = full ]; then \
         install-conda || { rc=$?; [ "$rc" = 75 ] || exit "$rc"; }; \
     fi
+
+COPY scripts/container/components.sh /usr/local/bin/dev-components
+ARG STRICT_TOOLS=false
+RUN if [ "$STRICT_TOOLS" = true ]; then dev-components "$BUILD_MODE" strict; fi
 
 # Switch back to root for final configuration
 USER root

@@ -30,6 +30,8 @@
 ./setup.sh -o centos8 -m minimal -b
 ```
 
+`-m slim` 基础工具集 / Core tools only. Full 可选组件请用 `--components` 核实 / Check optional tools with `--components`.
+
 ### 3. 构建模式对比 / Build Mode Comparison
 
 #### 完整模式（full）- 适合完整开发 / Full Mode - For Complete Development
@@ -40,8 +42,6 @@
 - ZSH + Oh My Zsh
 - Miniconda
 - 所有开发工具 / All development tools
-- 镜像大小：~2-3GB / Image size: ~2-3GB
-- 构建时间：~10-15分钟 / Build time: ~10-15 minutes
 
 #### 精简模式（minimal）- 适合快速开发/CI / Minimal Mode - For Quick Development/CI
 ```bash
@@ -51,8 +51,6 @@
 - Bash shell
 - 无 LLVM/Clang / No LLVM/Clang
 - 无 Miniconda / No Miniconda
-- 镜像大小：~800MB-1GB / Image size: ~800MB-1GB
-- 构建时间：~5-8分钟 / Build time: ~5-8 minutes
 
 ### 4. 常用操作 / Common Operations
 
@@ -63,7 +61,7 @@
 # 查看当前配置 / View current configuration
 ./setup.sh -c
 
-# 仅运行容器（不重新构建） / Run container only (without rebuilding)
+# 用本地镜像新建容器 / Create from a local image
 ./setup.sh -r
 
 # 查询容器 IP / Query container IP
@@ -93,15 +91,15 @@ cd ~/scripts
 
 ```bash
 # 构建 Ubuntu 22.04 完整模式 / Build Ubuntu 22.04 full mode
-./setup.sh -o ubuntu2204 -m full -b
+./setup.sh -o ubuntu2204 -m full -P 0 -b
 # 容器名 / Container name: dev_ubuntu2204_full_sheen
 
 # 构建 Ubuntu 22.04 精简模式 / Build Ubuntu 22.04 minimal mode
-./setup.sh -o ubuntu2204 -m minimal -b
+./setup.sh -o ubuntu2204 -m minimal -P 0 -b
 # 容器名 / Container name: dev_ubuntu2204_minimal_sheen
 
 # 构建 CentOS 8 完整模式 / Build CentOS 8 full mode
-./setup.sh -o centos8 -m full -b
+./setup.sh -o centos8 -m full -P 0 -b
 # 容器名 / Container name: dev_centos8_full_sheen
 ```
 
@@ -181,7 +179,7 @@ Use a snapshot for changes outside the mounts, such as tools installed in `/opt`
 ```bash
 # A. 构建并自定义 / Build and customize
 ./setup.sh -p docker -w /data/us -o ubuntu2404 -m full --region auto
-./setup.sh -p docker -o ubuntu2404 --snapshot localhost/dev-personal:v1
+./setup.sh -p docker -w /data/us -o ubuntu2404 --snapshot localhost/dev-personal:v1
 
 # B1. 发布快照 / Publish to a private registry after docker login
 ./setup.sh -p docker --image localhost/dev-personal:v1 --push registry.example.com/team/dev:v1
@@ -214,11 +212,11 @@ Use one of the following on a compatible CPU with this version of the script. Co
 
 | OS 版本 / OS Version | 支持的构建模式 / Supported Build Modes | 特殊说明 / Notes |
 |---------|---------------|---------|
-| ubuntu2004 | minimal, full | LTS 长期支持 / LTS long-term support |
-| ubuntu2204 | minimal, full | 默认版本，LTS / Default version, LTS |
-| ubuntu2404 | minimal, full | 最新 LTS / Latest LTS |
-| centos7 | minimal, full | 企业级稳定版 / Enterprise stable version |
-| centos8 | minimal, full | CentOS Stream |
+| ubuntu2004 | slim, minimal, full | LTS 长期支持 / LTS long-term support |
+| ubuntu2204 | slim, minimal, full | 默认版本，LTS / Default version, LTS |
+| ubuntu2404 | slim, minimal, full | LTS |
+| centos7 | slim, minimal, full | 企业级稳定版 / Enterprise stable version |
+| centos8 | slim, minimal, full | CentOS Stream |
 
 ## 注意事项 / Important Notes
 

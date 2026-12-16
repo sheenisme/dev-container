@@ -35,10 +35,14 @@ dev-container/
 ├── scripts/
 │   ├── environments.sh          # Container ownership and rollback
 │   ├── storage.sh               # Project cache and disk usage
+│   ├── dc                       # Optional CLI
+│   ├── devices.sh               # Ascend and generic devices
+│   ├── doctor.sh                # Host diagnostics
 │   ├── gpu.sh                   # NVIDIA selection
 │   ├── runtime.sh               # Host runtime and storage management
 │   ├── set_proxy.sh             # User proxy helper
 │   └── container/               # Shared by Docker and Podman
+│       ├── components.sh
 │       ├── configure-sources.sh
 │       ├── install-conda.sh
 │       ├── install-zsh-extras.sh

@@ -63,3 +63,7 @@ if DISTRO_VERSION=9 run_group essential; then exit 1; fi
 if run_group unknown; then exit 1; fi
 [[ ! -s $TRACE ]]
 echo 'CentOS package tests passed'
+
+BUILD_MODE=slim run_group development
+grep -Fxq 'install -y gcc gcc-c++ cmake make' "$TRACE"
+[[ $(wc -l < "$TRACE") == 1 ]]

@@ -1,4 +1,8 @@
 # Sourced by setup.sh. Keep the existing client context untouched outside this process.
+network_storage() {
+    case "$1" in nfs*|cifs*|smb*|lustre*) return 0 ;; *) return 1 ;; esac
+}
+
 runtime_paths() {
     engine=("$container_runtime")
     private_docker=false
@@ -6,7 +10,14 @@ runtime_paths() {
 
     local host_key key run_base
     # A shared checkout must never point two hosts or users at the same layer database.
-    host_key=$( (cat /etc/machine-id 2>/dev/null || hostname) | sha256sum | cut -c1-12)
+    local machine
+    machine=$(cat /etc/machine-id 2>/dev/null || true)
+    if [[ ! $machine =~ ^[0-9a-f]{32}$ || $machine == 00000000000000000000000000000000 ]]; then
+        warn "Invalid machine ID. Using hostname for storage isolation. Ensure unique hostnames on shared storage."
+        machine=$(hostname)
+        [[ -n $machine ]] || die "Missing host identity"
+    fi
+    host_key=$(printf '%s\n' "$machine" | sha256sum | cut -c1-12)
     runtime_dir="$storage_dir/$container_runtime-$host_key-$host_user_id"
     data_root="$runtime_dir/data"
     key=$(printf '%s' "$runtime_dir" | sha256sum | cut -c1-16)
@@ -187,9 +198,7 @@ prepare_runtime() {
     if [[ $action == daemon-stop ]]; then stop_project_docker; return; fi
 
     local network_fs=false
-    case "$(stat -f -c %T "$runtime_dir")" in
-        nfs*|cifs*|smb*|lustre*) network_fs=true ;;
-    esac
+    if network_storage "$(stat -f -c %T "$runtime_dir")"; then network_fs=true; fi
     if [[ $network_fs == true && $private_docker != true ]]; then
         if [[ $host_user_id != 0 ]]; then
             die "Rootless Podman needs local storage. Use --storage-dir /path/on/a/local/disk"

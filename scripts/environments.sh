@@ -28,7 +28,7 @@ with_environment_lock() (
 lookup_container() {
     local rows
     rows=$("${engine[@]}" ps -a --no-trunc --format '{{.ID}} {{.Names}}') || die "Cannot list containers"
-    current_id=$(awk -v name="$container_name" '$2 == name {print $1}' <<< "$rows")
+    current_id=$(awk -v name="$container_name" '"x" $2 == "x" name {print $1}' <<< "$rows")
     if [[ -z $current_id ]]; then return 0; fi
     [[ $current_id =~ ^[0-9a-f]{64}$ ]] || die "Cannot resolve a unique container ID for $container_name"
     local identity
@@ -106,7 +106,7 @@ replace_container() (
         "${engine[@]}" rename "$old" "$backup"
         renamed=true
     fi
-    new=$("${engine[@]}" create "${run_args[@]}" "$image_name")
+    new=$("${engine[@]}" create "${run_args[@]}" "$image_id")
     [[ $new =~ ^[a-f0-9]{64}$ ]] || die "No valid ID returned for the candidate container"
     "${engine[@]}" start "$new" >/dev/null
     if [[ $private_docker == true ]]; then

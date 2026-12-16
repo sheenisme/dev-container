@@ -1,6 +1,11 @@
 #!/bin/bash
 set -eu
 
+if [[ ${DEV_ASCEND:-} == 1 ]]; then
+    printf '%s\n' /usr/local/Ascend/driver/lib64/{driver,common} /usr/local/dcmi > /etc/ld.so.conf.d/dev-ascend.conf
+    ldconfig -X
+fi
+
 user=${DEV_USER:-sheen}
 home=/home/$user
 IFS=: read -r uid gid <<< "${HOST_PERMS:-1000:1000}"

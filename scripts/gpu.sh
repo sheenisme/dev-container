@@ -24,6 +24,10 @@ gpu_args() {
             run_args+=(--gpus "\"device=$selection\"")
         fi
     else
+        if [[ $selection == all ]] && ! grep -Fxq 'nvidia.com/gpu=all' <<< "$inventory"; then
+            selection=$(sed -n 's|^nvidia.com/gpu=\([0-9]*\)$|\1|p' <<< "$inventory" | paste -sd, -)
+            [[ -n $selection ]] || die "No numeric NVIDIA CDI devices"
+        fi
         IFS=, read -ra ids <<< "$selection"
         for device in "${ids[@]}"; do
             grep -Fxq "nvidia.com/gpu=$device" <<< "$inventory" || die "Missing NVIDIA CDI device $device"

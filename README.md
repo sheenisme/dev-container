@@ -174,20 +174,9 @@ chmod +x setup.sh
 
 ### Build Modes
 
-The project supports three build modes. Slim provides the basics. The other two are listed below.
-
-- **full** (default): Includes all development tools
-  - LLVM/Clang toolchain (20 on Ubuntu 24.04, 18 on older Ubuntu versions)
-  - ZSH with Oh My Zsh and plugins
-  - Miniconda Python distribution
-  - Complete development environment
-
-- **minimal**: Lightweight installation
-  - Essential tools only (gcc, git, vim, etc.)
-  - Bash shell (no ZSH)
-  - No LLVM/Clang
-  - No Miniconda
-  - Faster build time and smaller image size
+- **slim** provides SSH, Git, GCC/G++, CMake, Make and system Python for lightweight builds.
+- **minimal** keeps extra libraries, Python development tools and distribution-specific utilities with Bash.
+- **full** is the default. It adds Zsh and attempts LLVM, Miniconda, Oh My Zsh and plugin installation. Availability depends on downloads and the existing home.
 
 ### Supported OS Versions
 
@@ -344,16 +333,16 @@ cd scripts
 
 ### Build Mode Comparison
 
-| Feature | Full Mode | Minimal Mode |
-|---------|-----------|--------------|
-| Shell | ZSH with Oh My Zsh | Bash |
-| LLVM/Clang | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
-| Python Distribution | Miniconda (optional) | System Python 3 |
-| Development Tools | Complete set | Essential only (gcc, git, cmake) |
+| Feature | full | minimal | slim |
+|---|---|---|---|
+| Shell | Zsh | Bash | Bash |
+| GCC, CMake and system Python | Yes | Yes | Yes |
+| Additional libraries such as Boost | Yes | Yes | Install as needed |
+| LLVM, Miniconda and Zsh plugins | Best effort | No | No |
 
 ### Full Mode Features
 
-The full mode container includes:
+The following describes the intended Full installation. Check available tools with `--components`.
 
 #### ZSH Configuration
 - **Oh My Zsh:** Pre-installed with useful plugins (if installation succeeds)

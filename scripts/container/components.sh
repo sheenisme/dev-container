@@ -19,6 +19,17 @@ if [[ $action == repair-tools ]]; then
     if [[ ! -e $HOME/miniconda3 ]]; then install-conda || echo "Conda installation failed" >&2; fi
 fi
 echo "Component report ($mode)"
+if [[ ${DEV_ASCEND:-} == 1 ]]; then
+    if ! command -v npu-smi >/dev/null; then
+        echo "Ascend: npu-smi unavailable. Check the host driver installation."
+    elif result=$(timeout 15 npu-smi info 2>&1); then
+        echo "Ascend: npu-smi info succeeded"
+    elif [[ $result == *-8020* ]]; then
+        echo "Ascend: devices mounted but busy (-8020). Check host allocation and /proc/uda/namespace_node."
+    else
+        echo "Ascend: npu-smi info failed. Check device permissions and driver compatibility."
+    fi
+fi
 report GCC command -v gcc
 report CMake bash -c 'command -v cmake3 || command -v cmake'
 report Python python3 --version

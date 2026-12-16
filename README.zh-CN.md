@@ -174,20 +174,9 @@ chmod +x setup.sh
 
 ### 构建模式
 
-项目支持三种构建模式，slim 为基础工具集。其余两种如下。
-
-- **full（完整模式）**（默认）：包含所有开发工具
-  - LLVM/Clang 工具链（Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18）
-  - ZSH 搭配 Oh My Zsh 及插件
-  - Miniconda Python 发行版
-  - 完整的开发环境
-
-- **minimal（精简模式）**：轻量级安装
-  - 仅包含必要工具（gcc、git、vim 等）
-  - Bash shell（不安装 ZSH）
-  - 不包含 LLVM/Clang
-  - 不包含 Miniconda
-  - 构建时间更快，镜像体积更小
+- **slim** 适合快速编译和测试，包含 SSH、Git、GCC/G++、CMake、Make 和系统 Python。
+- **minimal** 保留扩展开发库、Python 开发工具和发行版相关工具，默认 Bash。
+- **full** 为默认模式，使用 Zsh。会尝试安装 LLVM、Miniconda、Oh My Zsh 和插件。实际结果取决于下载和主目录状态。
 
 ### 支持的操作系统版本
 
@@ -344,16 +333,16 @@ cd scripts
 
 ### 构建模式对比
 
-| 功能 | 完整模式 | 精简模式 |
-|------|----------|----------|
-| Shell | ZSH + Oh My Zsh | Bash |
-| LLVM/Clang | ✅ Ubuntu 24.04 使用版本 20，其他 Ubuntu 使用版本 18 | ❌ |
-| Python 发行版 | Miniconda（可选） | 系统 Python 3 |
-| 开发工具 | 完整套装 | 仅必要工具（gcc、git、cmake） |
+| 功能 | full | minimal | slim |
+|---|---|---|---|
+| Shell | Zsh | Bash | Bash |
+| GCC、CMake 和系统 Python | 有 | 有 | 有 |
+| Boost 等开发库 | 有 | 有 | 按需自行安装 |
+| LLVM、Miniconda 和 Zsh 插件 | 尝试安装 | 无 | 无 |
 
 ### 完整模式功能
 
-完整模式容器包含：
+以下为完整模式的目标配置。请用 `--components` 核对实际工具。
 
 #### ZSH 配置
 - **Oh My Zsh:** 预装了常用插件（如安装成功）

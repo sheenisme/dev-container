@@ -52,6 +52,18 @@ doctor() {
     df -h "$path"
     available=$(ascend_inventory | paste -sd, -)
     log "Ascend IDs: ${available:-none}"
+    if [[ -n $available ]]; then
+        for path in /dev/davinci_manager /dev/devmm_svm /dev/hisi_hdc; do
+            device_node "$path" || warn "Missing Ascend control device $path"
+        done
+        ascend_driver_available || warn "Missing Ascend driver libraries"
+        log "Ascend IDs indicate device nodes. Run setup.sh --components for a running environment to check driver access."
+        if [[ -r /proc/uda/namespace_node ]]; then
+            local mapped
+            mapped=$(awk '/^ns_id / {allocated=($2 < 128)} allocated && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {print $2}' /proc/uda/namespace_node | sort -nu | paste -sd, -)
+            if [[ -n $mapped ]]; then warn "Ascend devices mapped in other namespaces: $mapped. Check allocation before use."; fi
+        fi
+    fi
     command -v nvidia-container-runtime || command -v nvidia-ctk || warn "No local NVIDIA runtime or CDI tool"
     if [[ $ssh_host_port == 0 ]]; then
         log "SSH: automatic port"

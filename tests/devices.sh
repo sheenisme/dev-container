@@ -39,3 +39,8 @@ grep -q 'Ascend IDs' "$tmp/report"
 HOME=$tmp scripts/container/components.sh full | grep -q 'Miniconda: unavailable'
 if HOME=$tmp scripts/container/components.sh full strict >/dev/null; then exit 1; fi
 echo 'Device, doctor and component tests passed'
+
+printf '#!/bin/sh\necho "device used -8020"\nexit 1\n' > "$tmp/npu-smi"
+chmod +x "$tmp/npu-smi"
+DEV_ASCEND=1 PATH="$tmp:$PATH" scripts/container/components.sh slim > "$tmp/out"
+grep -Fq 'devices mounted but busy (-8020)' "$tmp/out"

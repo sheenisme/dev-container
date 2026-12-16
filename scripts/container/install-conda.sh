@@ -18,7 +18,8 @@ case "$SOURCE_REGION" in
     auto) sources=("$global" "$cn") ;;
     *) exit 1 ;;
 esac
-tmp=$(mktemp)
+# The Miniconda installer checks its own .sh suffix before unpacking.
+tmp=$(mktemp --suffix=.sh)
 trap 'rm -f "$tmp"' EXIT
 for source in "${sources[@]}"; do
     if curl -fsSL --retry 2 --connect-timeout 15 --max-time 300 "$source/$file" -o "$tmp" &&

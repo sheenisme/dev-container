@@ -6,6 +6,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 export HOME=$tmp TRACE=$tmp/log DISTRO_NAME=centos DISTRO_VERSION=7 SOURCE_REGION=auto
 uname() { echo "${ARCH:-x86_64}"; }
 curl() {
+    [[ ${!#} == *.sh ]] || return 1
     echo "$*" >> "$TRACE"
     printf '#!/bin/bash\nmkdir -p "$HOME/miniconda3/bin"\nprintf "#!/bin/bash\\nexit 0\\n" > "$HOME/miniconda3/bin/conda"\nchmod +x "$HOME/miniconda3/bin/conda"\n' > "${!#}"
 }

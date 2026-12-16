@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+export XDG_RUNTIME_DIR=$tmp/run
 export HOME=$tmp PATH=$tmp:$PATH TRACE=$tmp/trace
 export CONTAINER_RUNTIME=invalid WORKSPACE_DIR=/ignored SSH_HOST_PORT=9 SSH_BIND_ADDRESS=0.0.0.0
 export NEW_ID=$(printf '%064d' 1) OLD_ID=$(printf '%064d' 2)
@@ -207,6 +208,13 @@ has "podman logs --tail 50 $NEW_ID"
 : > "$TRACE"
 export EXISTING=dev_ubuntu2404_full_sheen
 managed=(-p docker -o ubuntu2404 -w "$tmp/five")
+(
+    exec 7>"$XDG_RUNTIME_DIR/dev-container-locks-1042/environment-$EXISTING.lock"
+    flock -n 7
+    reject "${managed[@]}" --replace -r
+    reject "${managed[@]}" --halt
+    absent 'docker stop'
+)
 CI=true reject "${managed[@]}" -r </dev/null
 CI=true reject -p docker -o ubuntu2404 -w "$tmp/not-mine" --replace -r
 reject -p docker -o ubuntu2404 -w "$tmp/not-mine" -s

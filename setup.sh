@@ -283,6 +283,7 @@ build_image() {
 # Function to run Docker container
 run_container() {
     local current_id label
+    lock_environment
     "${engine[@]}" image inspect "$image_name" >/dev/null || die "Missing local image: $image_name"
     if [ -n "$ssh_key" ]; then
         [[ -f $ssh_key && -r $ssh_key ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$ssh_key" ||
@@ -419,6 +420,7 @@ query_ip() {
 
 # Function to stop and remove container
 stop_container() {
+    lock_environment
     lookup_container
     if [[ -z $current_id ]]; then warn "No such environment: $container_name"; return; fi
     "${engine[@]}" rm -fv "$current_id"
@@ -586,6 +588,7 @@ case $action in
     disk-usage) disk_usage; exit 0 ;;
     clean-cache) clean_cache; exit 0 ;;
     start|halt|restart|shell|logs)
+        case $action in start|halt|restart) lock_environment ;; esac
         require_container
         case $action in
             shell) "${engine[@]}" exec -it -u "$container_user_name" "$current_id" bash -l ;;
@@ -599,6 +602,7 @@ case $action in
     pull) "${engine[@]}" pull "$target"; use_portable_image "$target" ;;
     load) load_image "$target" ;;
     snapshot)
+        lock_environment
         warn "Snapshots exclude /home/$container_user_name and its workspace. Review system files for credentials before sharing."
         require_container
         "${engine[@]}" commit "$current_id" "$target"

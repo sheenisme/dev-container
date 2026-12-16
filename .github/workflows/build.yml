@@ -287,6 +287,7 @@ jobs:
             -w "$RUNNER_TEMP/ssh-home" --name ssh-test "$@"
         }
         cleanup() {
+          project_docker --engine logs --tail 30 ssh-test || true
           project_docker -s
           project_docker --daemon-stop
         }
@@ -295,6 +296,10 @@ jobs:
         image=$(./setup.sh -p podman --engine inspect -f '{{.ImageName}}' "$name")
         ./setup.sh -p podman --engine save --format docker-archive -o "$RUNNER_TEMP/ssh-image.tar" "$image"
         project_docker --ssh-key "$RUNNER_TEMP/dev-container-key.pub" --load "$RUNNER_TEMP/ssh-image.tar"
+        project_docker --engine exec -u sheen ssh-test sh -ec '
+          test "$(stat -c %u:%a /var/lib/dev-container/ssh/authorized_keys)" = "$(id -u):600"
+          test -r /var/lib/dev-container/ssh/authorized_keys
+        '
         endpoint=$(project_docker --engine inspect -f '{{index .Config.Labels "devcontainer.ssh"}}' ssh-test)
         TERM=xterm timeout 60 ssh -tt -i "$RUNNER_TEMP/dev-container-key" -o BatchMode=yes -o IdentitiesOnly=yes \
           -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$RUNNER_TEMP/docker-hosts" \

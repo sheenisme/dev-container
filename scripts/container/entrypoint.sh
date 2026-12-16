@@ -31,6 +31,14 @@ fi
 key=/var/lib/dev-container/ssh/ssh_host_ed25519_key
 mkdir -p /run/sshd /var/lib/dev-container/ssh
 if [[ ! -s $key ]]; then ssh-keygen -q -t ed25519 -N '' -f "$key"; fi
+# A read-only bind may have a host UID that is neither root nor the mapped
+# user. Keep StrictModes enabled and store the copy in the SSH volume only.
+authorized_keys=.ssh/authorized_keys
+if [[ -f /run/dev-container.pub ]]; then
+    public_key=/var/lib/dev-container/ssh/authorized_keys
+    install -o "$uid" -g "$gid" -m 600 /run/dev-container.pub "$public_key"
+    authorized_keys+=" $public_key"
+fi
 # There is no systemd-user-sessions service to finish boot in this container.
 # Leave any administrator-provided /etc/nologin policy in place.
 rm -f /run/nologin
@@ -44,4 +52,4 @@ if [[ -n ${DEV_SSH_LISTEN:-} ]]; then
     set -- -o "ListenAddress=$DEV_SSH_LISTEN"
 fi
 exec /usr/sbin/sshd -D -e -h "$key" "$@" -o "AllowUsers=$user" -o PermitRootLogin=no \
-    -o 'AuthorizedKeysFile=.ssh/authorized_keys /run/dev-container.pub'
+    -o "AuthorizedKeysFile=$authorized_keys"

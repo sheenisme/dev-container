@@ -178,7 +178,7 @@ chmod +x setup.sh
 | `-w, --workspace-dir DIR` | 主目录与项目代码的根目录，默认位于项目的 `workspace/` |
 | `-a, --ssh-bind-address IP` | SSH 绑定地址，默认 `127.0.0.1` |
 | `-P, --ssh-host-port PORT` | 宿主机 SSH 端口，默认 `2222`，`0` 自动分配 |
-| `--ssh-key FILE` | 只读挂载 OpenSSH 公钥文件 |
+| `--ssh-key FILE` | 只读挂载 OpenSSH 公钥，启动时复制到 SSH 卷内，权限为 600 |
 | `--ssh-loginuid auto/strict` | 自动检测继承的审计 UID 或保留必需规则 |
 | `--region auto/global/cn` | 切换构建源顺序 |
 | `--base-image REF` | 指定唯一基础镜像，可使用私有仓库或摘要 |

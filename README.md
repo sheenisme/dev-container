@@ -178,7 +178,7 @@ You can use the following options with `setup.sh`:
 | `-w, --workspace-dir DIR` | Root for homes and code, defaults to the project’s `workspace/` |
 | `-a, --ssh-bind-address IP` | Host SSH bind address, default `127.0.0.1` |
 | `-P, --ssh-host-port PORT` | Host SSH port, default `2222`, use `0` for a random port |
-| `--ssh-key FILE` | Mount an OpenSSH public key read-only |
+| `--ssh-key FILE` | Read a mounted public key at startup and copy it to the private SSH volume with mode 600 |
 | `--ssh-loginuid auto/strict` | Check for inherited audit IDs or keep the required rule |
 | `--region auto/global/cn` | Select build source order |
 | `--base-image REF` | Use a specific base, including a private registry or digest |

@@ -283,7 +283,6 @@ build_image() {
 # Function to run Docker container
 run_container() {
     local current_id label
-    lock_environment
     "${engine[@]}" image inspect "$image_name" >/dev/null || die "Missing local image: $image_name"
     if [ -n "$ssh_key" ]; then
         [[ -f $ssh_key && -r $ssh_key ]] && grep -Eq '^(ssh-|ecdsa-|sk-)' "$ssh_key" ||
@@ -373,6 +372,7 @@ PYPORT
         printf '%q ' "${engine[@]}" exec -it "$container_name" passwd "$container_user_name"
         printf '\n'
     fi
+    query_ip
 }
 
 # Function to query and display container IP
@@ -420,10 +420,20 @@ query_ip() {
 
 # Function to stop and remove container
 stop_container() {
-    lock_environment
     lookup_container
     if [[ -z $current_id ]]; then warn "No such environment: $container_name"; return; fi
     "${engine[@]}" rm -fv "$current_id"
+}
+
+manage_environment() {
+    require_container
+    case $action in
+        snapshot)
+            warn "Snapshots exclude /home/$container_user_name and its workspace. Review system files for credentials before sharing."
+            "${engine[@]}" commit "$current_id" "$target" ;;
+        halt) "${engine[@]}" stop "$current_id" ;;
+        start|restart) "${engine[@]}" "$action" "$current_id"; query_ip ;;
+    esac
 }
 
 validate_config() {
@@ -587,33 +597,24 @@ case $action in
     list-images) "${engine[@]}" images --filter "label=devcontainer.project=$project_id" --filter "label=devcontainer.owner=$host_user_id"; exit 0 ;;
     disk-usage) disk_usage; exit 0 ;;
     clean-cache) clean_cache; exit 0 ;;
-    start|halt|restart|shell|logs)
-        case $action in start|halt|restart) lock_environment ;; esac
+    start|halt|restart|snapshot) with_environment_lock manage_environment; exit 0 ;;
+    shell|logs)
         require_container
         case $action in
             shell) "${engine[@]}" exec -it -u "$container_user_name" "$current_id" bash -l ;;
             logs) "${engine[@]}" logs --tail 200 "$current_id" ;;
-            halt) "${engine[@]}" stop "$current_id" ;;
-            *) "${engine[@]}" "$action" "$current_id"; query_ip ;;
         esac
         exit 0 ;;
     build) show_config; build_image ;;
     run) if [[ -n $image_override ]]; then use_portable_image "$image_name"; fi ;;
     pull) "${engine[@]}" pull "$target"; use_portable_image "$target" ;;
     load) load_image "$target" ;;
-    snapshot)
-        lock_environment
-        warn "Snapshots exclude /home/$container_user_name and its workspace. Review system files for credentials before sharing."
-        require_container
-        "${engine[@]}" commit "$current_id" "$target"
-        exit 0 ;;
     save) save_image "$target"; exit 0 ;;
     push)
         if [[ $image_name != "$target" ]]; then "${engine[@]}" tag "$image_name" "$target"; fi
         "${engine[@]}" push "$target"
         exit 0 ;;
     ip) query_ip; exit 0 ;;
-    stop) stop_container; exit 0 ;;
+    stop) with_environment_lock stop_container; exit 0 ;;
 esac
-run_container
-query_ip
+with_environment_lock run_container

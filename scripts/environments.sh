@@ -10,7 +10,7 @@ environment_identity() {
 
 # Serialize lifecycle changes for the same name. Portable images can change
 # the selected name, so lock only after resolving their metadata.
-lock_environment() {
+with_environment_lock() (
     local dir
     if [[ $storage == project ]]; then
         dir=$run_dir
@@ -20,7 +20,9 @@ lock_environment() {
     fi
     exec 8>"$dir/environment-$container_name.lock"
     flock -n 8 || die "Another operation is managing $container_name"
-}
+    # Retain the lock here, but never pass it to Podman's long-lived monitors.
+    (exec 8>&-; "$@")
+)
 
 # Do not use name substring filters for destructive commands. Resolve once, then use the ID.
 lookup_container() {

@@ -24,6 +24,15 @@ if [[ $1 == --remote=false ]]; then
     if [[ $1 == info ]]; then echo "${WRONG_ROOT:-$graph}"; exit 0; fi
 fi
 case "$1" in
+    start|restart|create|commit|stop|rm)
+        for fd in /proc/$$/fd/*; do
+            if [[ $(readlink "$fd") == */environment-*.lock ]]; then
+                echo "Runtime inherited environment lock" >&2
+                exit 42
+            fi
+        done ;;
+esac
+case "$1" in
     image)
         if [[ $3 == --format ]]; then
             echo "ubuntu2404 full"

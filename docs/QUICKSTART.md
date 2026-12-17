@@ -47,9 +47,9 @@ Preview with `./setup.sh -c`. New containers default to privileged mode, includi
 
 #### 3. Connect via SSH
 ```bash
-# Optional password for sudo or login without a key.
-# For Docker replace podman with docker.
-# ./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
+# Look up the actual port, login and password reset commands.
+cat workspace/environments.log
+# Example for port 2222
 ssh -p 2222 sheen@127.0.0.1
 ```
 
@@ -57,32 +57,17 @@ Both the user home and project code persist under the repository’s `workspace/
 
 Use `-m slim` for a smaller base toolset. Use `--components` to verify optional Full tools.
 
-### What's the Difference?
+[Compare the three build modes](reference.md#build-mode-comparison)
 
-| Feature | Full Mode | Minimal Mode |
-|---------|-----------|--------------|
-| **Shell** | ZSH + Oh My Zsh | Bash |
-| **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 | ❌ |
-| **Python** | Miniconda (optional) | System Python3 |
-| **Use Case** | Full development | Quick dev/CI |
+### Common commands
 
-### Common Commands
+Reuse the runtime, storage, OS, mode and name from creation. These examples use the defaults.
 
 ```bash
-# List available OS versions
-./setup.sh -l
-
-# Show current config
-./setup.sh -c
-
-# Stop and remove container
-./setup.sh -s
-
-# Get container IP only
-./setup.sh -i
-
-# Start a stopped container
-./setup.sh --start
+./setup.sh --list-envs   # List environments and refresh the log
+./setup.sh -i            # Show the SSH port
+./setup.sh --halt        # Stop and keep the container
+./setup.sh --start       # Resume the environment
 ```
 
 ### Need Help?
@@ -135,9 +120,9 @@ chmod +x setup.sh
 
 #### 3. 通过 SSH 连接
 ```bash
-# 可选，为 sudo 或无密钥登录设置密码。
-# 使用 Docker 时将 podman 换为 docker。
-# ./setup.sh -p podman --engine exec -it dev_ubuntu2204_full_sheen passwd sheen
+# 查看实际端口、登录和改密命令
+cat workspace/environments.log
+# 仅在上面的端口是 2222 时使用此示例
 ssh -p 2222 sheen@127.0.0.1
 ```
 
@@ -145,32 +130,17 @@ ssh -p 2222 sheen@127.0.0.1
 
 用 `-m slim` 选择基础工具集。用 `--components` 检查 Full 的实际安装情况。
 
-### 有什么区别？
-
-| 功能 | 完整模式 | 精简模式 |
-|------|----------|----------|
-| **Shell** | ZSH + Oh My Zsh | Bash |
-| **LLVM/Clang** | ✅ Ubuntu 24.04 v20, 20.04/22.04 v18 版本 | ❌ |
-| **Python** | Miniconda (optional) | 系统 Python3 |
-| **使用场景** | 完整开发 | 快速开发/CI |
+[对比三种构建模式](reference.zh-CN.md#构建模式对比)
 
 ### 常用命令
 
+沿用创建时的运行时、存储、系统、模式和环境名称。以下示例使用默认配置。
+
 ```bash
-# 列出可用的操作系统版本
-./setup.sh -l
-
-# 显示当前配置
-./setup.sh -c
-
-# 停止并删除容器
-./setup.sh -s
-
-# 仅获取容器 IP
-./setup.sh -i
-
-# 启动已停止的容器
-./setup.sh --start
+./setup.sh --list-envs   # 列出环境并刷新日志
+./setup.sh -i            # 查询 SSH 端口
+./setup.sh --halt        # 停止并保留容器
+./setup.sh --start       # 恢复运行
 ```
 
 ### 需要帮助？
@@ -205,6 +175,6 @@ export HTTPS_PROXY="http://proxy:8080"
 ---
 
 For detailed documentation, see:
-- [README.md](../README.md) - Full documentation
+- [Documentation index](README.md) - Detailed guides
 - [EXAMPLES.md](EXAMPLES.md) - More examples
-- [README.zh-CN.md](../README.zh-CN.md) - 完整中文文档
+- [文档目录](README.md) - 中文分主题指南

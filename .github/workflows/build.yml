@@ -75,72 +75,92 @@ jobs:
         include:
           - os_version: ubuntu2404
             build_mode: slim
+            runtime: podman
             display_name: "Ubuntu 24.04 (Slim)"
           - os_version: centos8
             build_mode: slim
+            runtime: docker
             display_name: "CentOS Stream 8 (Slim)"
           # Ubuntu 20.04 - Minimal mode
           - os_version: ubuntu2004
             build_mode: minimal
+            runtime: podman
             display_name: "Ubuntu 20.04 (Minimal)"
           
           # Ubuntu 20.04 - Full mode
           - os_version: ubuntu2004
             build_mode: full
+            runtime: podman
             display_name: "Ubuntu 20.04 (Full)"
           
           # Ubuntu 22.04 - Minimal mode
           - os_version: ubuntu2204
             build_mode: minimal
+            runtime: docker
             display_name: "Ubuntu 22.04 (Minimal)"
           
           # Ubuntu 22.04 - Full mode
           - os_version: ubuntu2204
             build_mode: full
+            runtime: podman
             display_name: "Ubuntu 22.04 (Full)"
 
           # Ubuntu 24.04 - Minimal mode
           - os_version: ubuntu2404
             build_mode: minimal
+            runtime: podman
             display_name: "Ubuntu 24.04 (Minimal)"
 
           # Ubuntu 24.04 - Full mode
           - os_version: ubuntu2404
             build_mode: full
+            runtime: docker
             display_name: "Ubuntu 24.04 (Full)"
           
           # CentOS 7 - Minimal mode
           - os_version: centos7
             build_mode: minimal
+            runtime: podman
             display_name: "CentOS 7 (Minimal)"
           
           # CentOS 7 - Full mode
           - os_version: centos7
             build_mode: full
+            runtime: podman
             display_name: "CentOS 7 (Full)"
           
           # CentOS Stream 8 - Minimal mode
           - os_version: centos8
             build_mode: minimal
+            runtime: podman
             display_name: "CentOS Stream 8 (Minimal)"
           
           # CentOS Stream 8 - Full mode
           - os_version: centos8
             build_mode: full
+            runtime: podman
             display_name: "CentOS Stream 8 (Full)"
     
-    name: Build & Test - ${{ matrix.display_name }}
+    name: ${{ matrix.runtime }} - ${{ matrix.display_name }}
+    env:
+      RUNTIME: ${{ matrix.runtime }}
+      # Use the runner's Docker daemon and keep Podman rootless with project storage.
+      STORAGE: ${{ matrix.runtime == 'docker' && 'system' || 'project' }}
     
     steps:
     - name: Checkout repository
       uses: actions/checkout@v4
       
-    - name: Set up Podman environment
+    - name: Install Podman
+      if: matrix.runtime == 'podman'
       run: |
         sudo apt-get update
         sudo apt-get install -y podman
-        podman --version
-        ./setup.sh -p podman --engine info
+
+    - name: Check selected runtime
+      run: |
+        "$RUNTIME" --version
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine info
         
     - name: Free up disk space
       run: |
@@ -157,7 +177,7 @@ jobs:
         df -h
         
     - name: Check isolated Docker startup without building an image
-      if: github.event_name == 'push' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
+      if: github.event_name == 'push' && matrix.runtime == 'podman' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
       run: |
         project_docker() {
           sudo ./setup.sh -p docker --storage-dir "$RUNNER_TEMP/project-docker" "$@"
@@ -169,9 +189,9 @@ jobs:
         test "$(project_docker --engine info --format '{{.Driver}}')" = vfs
 
     - name: Show configuration
-      run: ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c
+      run: ./setup.sh -p "$RUNTIME" --storage "$STORAGE" -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -c
       
-    - name: Build Podman image and run container using setup.sh
+    - name: Build ${{ matrix.runtime }} image and run container using setup.sh
       id: build_and_run
       run: |
         mkdir -p logs
@@ -180,19 +200,19 @@ jobs:
 
         # Keep the private key outside the build context.
         ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/dev-container-key"
-        ./setup.sh -p podman -w "$GITHUB_WORKSPACE/workspace" -P 0 \
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" -w "$GITHUB_WORKSPACE/workspace" -P 0 \
           --ssh-key "$RUNNER_TEMP/dev-container-key.pub" -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -b
 
     - name: Get container IP using setup.sh
       id: container_ip
       run: |
         # Use setup.sh to query IP
-        ./setup.sh -p podman -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -i
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" -w "${GITHUB_WORKSPACE}/workspace" -P 0 -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -i
 
         # Capture both direct IP and forwarded port for later steps
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        CONTAINER_IP=$(./setup.sh -p podman --engine inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)
-        PORT_MAPPING=$(./setup.sh -p podman --engine port "$CONTAINER_NAME" 22/tcp 2>/dev/null | head -n 1 || true)
+        CONTAINER_IP=$(./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine inspect -f '{{if .NetworkSettings.IPAddress}}{{.NetworkSettings.IPAddress}}{{else}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null || true)
+        PORT_MAPPING=$(./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine port "$CONTAINER_NAME" 22/tcp 2>/dev/null | head -n 1 || true)
         FORWARDED_HOST=""
         FORWARDED_PORT=""
         if [ -n "$PORT_MAPPING" ]; then
@@ -200,6 +220,11 @@ jobs:
           FORWARDED_PORT=$(echo "$PORT_MAPPING" | awk -F: '{print $NF}')
         fi
 
+        report="$GITHUB_WORKSPACE/workspace/environments.log"
+        test "$(stat -c %a "$report")" = 600
+        grep -F "[$CONTAINER_NAME] running" "$report"
+        grep -F "ssh -p $FORWARDED_PORT sheen@127.0.0.1" "$report"
+        grep -F "exec -it -u 0 $CONTAINER_NAME passwd sheen" "$report"
         echo "container_ip=$CONTAINER_IP" >> $GITHUB_OUTPUT
         echo "forwarded_host=$FORWARDED_HOST" >> $GITHUB_OUTPUT
         echo "forwarded_port=$FORWARDED_PORT" >> $GITHUB_OUTPUT
@@ -245,11 +270,11 @@ jobs:
         echo "Verifying container: $CONTAINER_NAME"
         
         # Check container status
-        ./setup.sh -p podman --engine ps --filter "name=$CONTAINER_NAME"
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine ps --filter "name=$CONTAINER_NAME"
 
         # Check container logs
         echo "Container logs:"
-        ./setup.sh -p podman --engine logs "$CONTAINER_NAME" || true
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine logs "$CONTAINER_NAME" || true
         
     - name: Test container basic functionality
       if: steps.build_and_run.outputs.container_name != ''
@@ -258,8 +283,8 @@ jobs:
         
         echo "Testing container functionality..."
         
-        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" grep -qx sshd /proc/1/comm
-        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" /usr/sbin/visudo -c
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine exec "$CONTAINER_NAME" grep -qx sshd /proc/1/comm
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine exec "$CONTAINER_NAME" /usr/sbin/visudo -c
 
     - name: Test user environment
       id: test_user_env
@@ -273,20 +298,22 @@ jobs:
         
         # Test user home directory structure
         echo "Checking user home directory:"
-        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ls -la /home/sheen/ > logs/home_dir.log 2>&1
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine exec "$CONTAINER_NAME" ls -la /home/sheen/ > logs/home_dir.log 2>&1
         cat logs/home_dir.log
 
         # Test workspace directory mount
         echo "Testing workspace mount:"
-        ./setup.sh -p podman --engine exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine exec "$CONTAINER_NAME" ls -la /home/sheen/workspace/ > logs/workspace_mount.log 2>&1
         cat logs/workspace_mount.log
 
         # Create container info and logs early for debugging
         echo "Container information:" > logs/container_info.txt
-        ./setup.sh -p podman --engine inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
-        ./setup.sh -p podman --engine logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         
-        ./setup.sh -p podman --engine exec -u sheen "$CONTAINER_NAME" sh -ec '
+        expected_ids=1000:1000
+        if [[ $RUNTIME == docker ]]; then expected_ids="$(id -u):$(id -g)"; fi
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine exec -u sheen "$CONTAINER_NAME" sh -ec '
           if [ -f /etc/debian_version ]; then
             command -v apt-extracttemplates
             test -x /usr/local/bin/ubuntu-packages
@@ -294,7 +321,7 @@ jobs:
             test -x /usr/local/bin/centos-packages
             command -v cmake3 || command -v cmake
           fi
-          test "$(id -u):$(id -g)" = 1000:1000
+          test "$(id -u):$(id -g)" = "$1"
           test "$(locale charmap)" = UTF-8
           test "$TZ" = America/Los_Angeles
           test "$(cat /etc/timezone)" = "$TZ"
@@ -306,7 +333,7 @@ jobs:
           mkdir -p /home/sheen/.vscode-server
           echo persisted > /home/sheen/.vscode-server/state
           echo 中文测试 > /home/sheen/workspace/中文.txt
-        '
+        ' check "$expected_ids"
         test -O "$GITHUB_WORKSPACE/workspace/homes/$CONTAINER_NAME/.vscode-server/state"
         test -O "$GITHUB_WORKSPACE/workspace/$CONTAINER_NAME/中文.txt"
         grep -Fx persisted "$GITHUB_WORKSPACE/workspace/homes/$CONTAINER_NAME/.vscode-server/state"
@@ -316,11 +343,11 @@ jobs:
       id: test_dev_tools
       run: |
         set -o pipefail
-        ./setup.sh -p podman --engine exec -i -u sheen "${{ steps.build_and_run.outputs.container_name }}" \
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine exec -i -u sheen "${{ steps.build_and_run.outputs.container_name }}" \
           bash -s -- "${{ matrix.build_mode }}" < tests/container-check.bash 2>&1 | tee logs/dev_tools.log
 
     - name: Test an offline image transfer and SSH login on project Docker
-      if: github.event_name == 'push' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
+      if: github.event_name == 'push' && matrix.runtime == 'podman' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
       run: |
         set -eu
         project_docker() {
@@ -334,8 +361,8 @@ jobs:
         }
         trap cleanup EXIT
         name="${{ steps.build_and_run.outputs.container_name }}"
-        image=$(./setup.sh -p podman --engine inspect -f '{{index .Config.Labels "devcontainer.source"}}' "$name")
-        ./setup.sh -p podman --engine save --format docker-archive -o "$RUNNER_TEMP/ssh-image.tar" "$image"
+        image=$(./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine inspect -f '{{index .Config.Labels "devcontainer.source"}}' "$name")
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine save --format docker-archive -o "$RUNNER_TEMP/ssh-image.tar" "$image"
         project_docker --ssh-key "$RUNNER_TEMP/dev-container-key.pub" --load "$RUNNER_TEMP/ssh-image.tar"
         project_docker --engine exec -u sheen ssh-test sh -ec '
           test "$(stat -c %u:%a /var/lib/dev-container/ssh/authorized_keys)" = "$(id -u):600"
@@ -351,11 +378,11 @@ jobs:
         tr -d '\r' < logs/docker-login.log | grep -Fx DEV_CONTAINER_LOGIN_READY
 
     - name: Verify environment isolation, replacement and image transfer
-      if: matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
+      if: matrix.runtime == 'podman' && matrix.os_version == 'ubuntu2404' && matrix.build_mode == 'minimal'
       run: |
         set -eu
         name="${{ steps.build_and_run.outputs.container_name }}"
-        envctl() { ./setup.sh -p podman -o ubuntu2404 -m minimal -P 0 "$@"; }
+        envctl() { ./setup.sh -p "$RUNTIME" --storage "$STORAGE" -o ubuntu2404 -m minimal -P 0 "$@"; }
         if envctl -w "$RUNNER_TEMP/wrong-workspace" -s; then exit 1; fi
         envctl --list-envs | grep -F "$name"
         envctl --replace --ssh-key none -r
@@ -389,6 +416,7 @@ jobs:
         # Combine all logs and add timestamps
         echo "==== CI SUMMARY ====" > logs/combined.log
         echo "Date: $(date)" >> logs/combined.log
+        echo "Runtime: $RUNTIME ($STORAGE)" >> logs/combined.log
         echo "OS Version: ${{ matrix.os_version }}" >> logs/combined.log
         echo "Build Mode: ${{ matrix.build_mode }}" >> logs/combined.log
         
@@ -403,9 +431,9 @@ jobs:
           CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
           if [[ -n "$CONTAINER_NAME" ]]; then
             echo "Container: $CONTAINER_NAME" >> logs/combined.log
-            ./setup.sh -p podman --engine ps -a --filter "name=$CONTAINER_NAME" --format "{{.ID}} {{.Image}} {{.Status}}" >> logs/combined.log 2>&1 || true
-            ./setup.sh -p podman --engine inspect --format "status={{.State.Status}} exit={{.State.ExitCode}}" "$CONTAINER_NAME" >> logs/combined.log 2>&1 || true
-            ./setup.sh -p podman --engine logs "$CONTAINER_NAME" >> logs/combined.log 2>&1 || echo "Failed to get container logs" >> logs/combined.log
+            ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine ps -a --filter "name=$CONTAINER_NAME" --format "{{.ID}} {{.Image}} {{.Status}}" >> logs/combined.log 2>&1 || true
+            ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine inspect --format "status={{.State.Status}} exit={{.State.ExitCode}}" "$CONTAINER_NAME" >> logs/combined.log 2>&1 || true
+            ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine logs "$CONTAINER_NAME" >> logs/combined.log 2>&1 || echo "Failed to get container logs" >> logs/combined.log
           else
             echo "Container not created or name not captured" >> logs/combined.log
           fi
@@ -432,23 +460,23 @@ jobs:
         # Export container info for debugging (append if files already exist)
         if [ ! -f logs/container_info.txt ]; then
           echo "Container information:" > logs/container_info.txt
-          ./setup.sh -p podman --engine inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
+          ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine inspect "$CONTAINER_NAME" >> logs/container_info.txt 2>&1 || echo "Failed to inspect container" >> logs/container_info.txt
         fi
 
         if [ ! -f logs/container_logs.txt ]; then
           # Save container logs
-          ./setup.sh -p podman --engine logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
+          ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine logs "$CONTAINER_NAME" > logs/container_logs.txt 2>&1 || echo "Failed to get container logs" >> logs/container_logs.txt
         fi
 
         # Add additional diagnostics
-        echo "Podman info:" >> logs/container_info.txt
-        ./setup.sh -p podman --engine info >> logs/container_info.txt 2>&1 || true
+        echo "$RUNTIME info:" >> logs/container_info.txt
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine info >> logs/container_info.txt 2>&1 || true
         
     - name: Upload artifacts on failure 
       if: failure() || env.FAILED == 'true'
       uses: actions/upload-artifact@v4
       with:
-        name: debug-info-${{ matrix.os_version }}-${{ matrix.build_mode }}
+        name: debug-info-${{ matrix.runtime }}-${{ matrix.os_version }}-${{ matrix.build_mode }}
         path: |
           logs/
         retention-days: 7
@@ -457,7 +485,7 @@ jobs:
       if: success() && env.FAILED != 'true'
       uses: actions/upload-artifact@v4
       with:
-        name: ci-summary-${{ matrix.os_version }}-${{ matrix.build_mode }}
+        name: ci-summary-${{ matrix.runtime }}-${{ matrix.os_version }}-${{ matrix.build_mode }}
         path: |
           logs/combined.log
         retention-days: 3
@@ -466,11 +494,11 @@ jobs:
       if: always() && steps.build_and_run.outputs.container_name != ''
       run: |
         echo "Cleaning up container with setup.sh"
-        ./setup.sh -p podman -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -s
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" -o ${{ matrix.os_version }} -m ${{ matrix.build_mode }} -s
         
         # Verify cleanup
         CONTAINER_NAME="${{ steps.build_and_run.outputs.container_name }}"
-        if ./setup.sh -p podman --engine ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+        if ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
           echo "::error::Container cleanup incomplete"
           exit 1
         fi
@@ -481,8 +509,8 @@ jobs:
         echo "Final disk usage:"
         df -h
         
-        echo "Podman images:"
-        ./setup.sh -p podman --engine images
+        echo "$RUNTIME images:"
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine images
 
-        echo "Podman containers:"
-        ./setup.sh -p podman --engine ps -a
+        echo "$RUNTIME containers:"
+        ./setup.sh -p "$RUNTIME" --storage "$STORAGE" --engine ps -a

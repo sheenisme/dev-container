@@ -57,6 +57,7 @@ region=auto
 base_override=""
 image_override=""
 ssh_key=""
+ssh_key_preview=""
 ssh_loginuid=auto
 privileged=true
 
@@ -96,6 +97,7 @@ Options:
       --repair-tools       Retry missing Full home tools in a running environment
   -w, --workspace-dir DIR  Host root for homes and code (default: $project_dir/workspace)
       --storage MODE       project (default) or system (use existing service)
+      --show-storage       Preview storage only, without SSH discovery or daemon startup
       --init-storage       Save --storage-dir and driver for project Docker on this host
       --reset-storage      Forget saved defaults only (keeps containers and images)
       --storage-dir DIR    Private project storage base (default: $project_dir/.runtime)
@@ -157,9 +159,7 @@ list_os_versions() {
     echo "  - centos8:    CentOS Stream 8"
 }
 
-# Function to show current configuration
-show_config() {
-    log "Current Configuration:"
+show_storage() {
     echo "  Container runtime: $container_runtime"
     echo "  Storage: $storage"
     if [[ ${storage_profile_active:-false} == true ]]; then
@@ -174,6 +174,11 @@ show_config() {
             echo "  Docker network: host"
         fi
     fi
+}
+
+show_config() {
+    log "Current Configuration:"
+    show_storage
     echo "  OS version: $os_version"
     echo "  Base image: $base_image"
     echo "  Source region: $region"
@@ -188,7 +193,7 @@ show_config() {
     echo "  SSH loginuid: $ssh_loginuid"
     echo "  Image name: $image_name"
     echo "  Container name: $container_name"
-    echo "  SSH public key mount: ${ssh_key:-none}"
+    echo "  SSH public key mount: ${ssh_key_preview:-${ssh_key:-none}}"
     echo "  NVIDIA GPUs: $gpu"
     echo "  Privileged container: $privileged"
     echo "  Ascend NPUs: $ascend (runtime $ascend_runtime, CANN $cann)"
@@ -607,7 +612,7 @@ while (($#)); do
             set_action "${1#--}" ;;
         --privileged) privileged=true ;;
         --no-privileged) privileged=false ;;
-        --init-storage|--reset-storage|--daemon-stop) set_action "${1#--}" ;;
+        --init-storage|--show-storage|--reset-storage|--daemon-stop) set_action "${1#--}" ;;
         --engine)
             set_action engine
             shift
@@ -716,6 +721,7 @@ if [[ -n $storage_driver && $private_docker != true ]]; then
     die "--storage-driver requires -p docker --storage project"
 fi
 storage_driver=${storage_driver:-auto}
+if [[ $action == show-storage ]]; then show_storage; exit 0; fi
 if [[ $action == init-storage ]]; then save_storage_defaults; exit 0; fi
 # Never change credentials or device settings during ordinary management.
 case $action in

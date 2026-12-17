@@ -29,7 +29,7 @@ case ${1:-help} in
         exec "$root/setup.sh" "${args[@]}" --init-storage "$@" ;;
     storage|storage-reset|storage-clean)
         case $1 in
-            storage) action=config ;;
+            storage) action=show-storage ;;
             storage-reset) action=reset-storage ;;
             storage-clean) action=clean-cache ;;
         esac

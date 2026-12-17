@@ -28,8 +28,11 @@ resolve_public_key
 [[ $ssh_key == "$HOME/.ssh/custom ssh.pub" ]]
 cp "$tmp/first.pub" "$HOME/.ssh/another.pub"
 if (ssh_key=auto; resolve_public_key) </dev/null 2>/dev/null; then exit 1; fi
-if ./setup.sh -c > "$tmp/config" 2>&1; then exit 1; fi
-grep -q 'Multiple public keys' "$tmp/config"
+./setup.sh -c </dev/null > "$tmp/config"
+grep -Fq 'SSH public key mount: multiple keys found' "$tmp/config"
+./scripts/dc storage </dev/null > "$tmp/storage" 2>&1
+grep -Fq 'Docker storage driver preference:' "$tmp/storage"
+if grep -Eq 'SSH|[.]pub' "$tmp/storage"; then exit 1; fi
 ./setup.sh --ssh-key none -c > "$tmp/config"
 grep -Fq 'SSH public key mount: none' "$tmp/config"
 ./setup.sh --ssh-key "$tmp/any file" -c > "$tmp/config"

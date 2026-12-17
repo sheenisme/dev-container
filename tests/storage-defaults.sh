@@ -28,7 +28,8 @@ profile=("$XDG_CONFIG_HOME"/dev-container/*.conf)
 config=$(./setup.sh -c)
 [[ $config == *"Container runtime: docker"* && $config == *"$store/docker-"* ]]
 [[ $config == *"driver preference: overlay2"* ]]
-[[ $(./scripts/dc storage) == "$config" ]]
+preview=$(./scripts/dc storage)
+[[ $preview == "$(./setup.sh --show-storage)" && $config == *"$preview"* ]]
 [[ $(./setup.sh -p podman -c) == *"$PWD/.runtime/podman-"* ]]
 [[ $(./setup.sh -p docker --storage system -c) != *"$store"* ]]
 [[ $(./setup.sh --storage-driver auto -c) == *"driver preference: auto"* ]]

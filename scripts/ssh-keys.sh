@@ -33,10 +33,14 @@ resolve_public_key() {
             0) if [[ ${1:-} == optional ]]; then ssh_key=""; return 0; fi
                die "No valid ~/.ssh/*.pub key found. Specify an OpenSSH public key path." ;;
             1) ssh_key=${matches[0]} ;;
-            *) for i in "${!matches[@]}"; do
+            *) if [[ ${action:-} == config ]]; then
+                   ssh_key_preview="multiple keys found; choose --ssh-key FILE or --ssh-key none at creation"
+                   return 0
+               fi
+               for i in "${!matches[@]}"; do
                    printf '%d) %q\n' "$((i+1))" "${matches[i]}" >&2
                done
-               if [[ ! -t 0 || ${action:-} == config ]]; then
+               if [[ ! -t 0 ]]; then
                    die "Multiple public keys. Specify a file explicitly. At creation use --ssh-key none to skip."
                fi
                read -r -p "Select one SSH public key by number: " choice || die "No key selected"

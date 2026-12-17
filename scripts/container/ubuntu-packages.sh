@@ -90,7 +90,8 @@ case "${1:-}" in
     llvm)
         if [[ $BUILD_MODE == full ]]; then install_llvm; fi
         exit 0 ;;
-    clean) apt-get clean; rm -rf /var/lib/apt/lists/*; exit 0 ;;
+    # Keep package indexes available for apt install in new development containers.
+    clean) apt-get clean; exit 0 ;;
     *) echo "Unknown package group: ${1:-}" >&2; exit 1 ;;
 esac
 if (( ${#packages[@]} == 0 )); then exit 0; fi

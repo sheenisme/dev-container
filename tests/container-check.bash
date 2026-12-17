@@ -6,6 +6,11 @@ test "$(id -un)" = sheen
 test "$(stat -c %a "$HOME/.ssh/authorized_keys")" = 600
 id -nG | grep -Eq '(^| )(wheel|sudo)( |$)'
 command -v sudo
+getent hosts "$(hostname)"
+if command -v apt-cache >/dev/null; then
+    apt-cache show zsh >/dev/null
+    apt-get -s install zsh >/dev/null
+fi
 git --version
 python3 -c 'import sys; assert sys.version_info.major == 3'
 gcc --version

@@ -74,6 +74,10 @@ case "$1" in
         mkdir "$3/.ssh" "$3/miniconda3"
         touch "$3/.ssh/authorized_keys" ;;
     ps)
+        if [[ $2 == -aq ]]; then
+            if [[ -n ${LOG_IDS:-} ]]; then echo "$LOG_IDS"; fi
+            exit 0
+        fi
         if [[ -f $HOME/candidate ]]; then
             cat "$HOME/candidate"
             rm -f "$HOME/candidate"
@@ -84,7 +88,13 @@ case "$1" in
     exec) [[ ${FAIL_START:-} != 1 ]] ;;
     logs) echo "entrypoint failed" ;;
     inspect)
-        if [[ $3 == *State.Running* ]]; then
+        if [[ $3 == *State.Status* ]]; then
+            if [[ $4 == "$OLD_ID" ]]; then
+                echo '/tools|exited|ubuntu2204|slim|tools:v1|'
+            else
+                echo '/research|running|ubuntu2404|full|research:v2|'
+            fi
+        elif [[ $3 == *State.Running* ]]; then
             if [[ ${FAIL_START:-} == 1 || ${STOPPED:-} == 1 ]]; then echo false; else echo true; fi
         else echo 10.0.0.1; fi ;;
     save) echo archive; [[ ${FAIL_SAVE:-} != 1 ]] ;;
@@ -261,7 +271,16 @@ has "docker start $OLD_ID"
 STOPPED=1 FAIL_START=2 reject "${managed[@]}" --replace -r
 absent "docker start $OLD_ID"
 : > "$TRACE"
-system_setup "${managed[@]}" --replace -r >/dev/null
+LOG_IDS="$OLD_ID $NEW_ID" system_setup "${managed[@]}" --replace -r >/dev/null
+report="$tmp/five/environments.log"
+[[ $(stat -c %a "$report") == 600 ]]
+grep -Fq '[research] running  ubuntu2404  full  research:v2' "$report"
+grep -Fq 'ssh -p 33222 sheen@127.0.0.1' "$report"
+grep -Fq 'docker exec -it -u 0 research passwd sheen' "$report"
+grep -Fq 'docker start tools' "$report"
+LOG_IDS="$NEW_ID" system_setup "${managed[@]}" --list-envs >/dev/null
+[[ $(grep -Fc '[research]' "$report") == 1 ]]
+if grep -Fq '[tools]' "$report"; then exit 1; fi
 has "docker rm -v $OLD_ID"
 absent "docker start $OLD_ID"
 mkdir -p "$tmp/.ssh"
@@ -333,7 +352,7 @@ has ' --privileged '
 has '-p 127.0.0.1::22'
 has '--gpus "device=0,2"'
 has "$tmp/exp/homes/gpu-train:/home/sheen"
-system_setup -p docker --list-envs >/dev/null
+system_setup -p docker -w "$tmp/exp" --list-envs >/dev/null
 has '--filter label=devcontainer.owner=1042'
 printf '#!/bin/bash\necho nvidia.com/gpu=1\necho nvidia.com/gpu=all\n' > "$tmp/nvidia-ctk"
 chmod +x "$tmp/nvidia-ctk"

@@ -393,7 +393,7 @@ PYPORT
         fi
         log "Project Docker uses host networking. SSH will listen on $ssh_bind_address:$ssh_host_port"
         # Use the project's listener settings even for older snapshots.
-        run_args+=(--network host --cap-drop=NET_RAW
+        run_args+=(--network host --add-host "$container_name:127.0.1.1" --cap-drop=NET_RAW
             --entrypoint /usr/local/bin/dev-container-entrypoint
             -v "$entrypoint:/usr/local/bin/dev-container-entrypoint:ro"
             -v "$project_dir/scripts/container/ssh-loginuid.py:/usr/local/bin/dev-container-loginuid.py:ro"
@@ -742,12 +742,13 @@ if [[ $action == daemon-stop ]]; then exit 0; fi
 if [[ $action == engine ]]; then exec "${engine[@]}" "$@"; fi
 
 case $action in
-    list-envs) list_environments; exit 0 ;;
+    list-envs) list_environments; refresh_environment_log; exit 0 ;;
     list-images) "${engine[@]}" images --filter "label=devcontainer.project=$project_id" --filter "label=devcontainer.owner=$host_user_id"; exit 0 ;;
     disk-usage) disk_usage; exit 0 ;;
     clean-cache) clean_cache; exit 0 ;;
     add-ssh-key) with_environment_lock add_ssh_key; exit 0 ;;
-    start|halt|restart|snapshot) with_environment_lock manage_environment; exit 0 ;;
+    snapshot) with_environment_lock manage_environment; exit 0 ;;
+    start|halt|restart) with_environment_lock manage_environment; refresh_environment_log; exit 0 ;;
     check-cann|check-ascend|check-ascend-root|check-ascend-user)
         require_container
         check_user=$container_user_name
@@ -773,7 +774,8 @@ case $action in
     run) if [[ -n $image_override ]]; then use_portable_image "$image_name"; fi ;;
     pull|load) if [[ -z $env_name ]]; then import_image; fi ;;
     save|push) with_environment_lock export_image; exit 0 ;;
-    ip) query_ip; exit 0 ;;
-    stop) with_environment_lock stop_container; exit 0 ;;
+    ip) query_ip; refresh_environment_log; exit 0 ;;
+    stop) with_environment_lock stop_container; refresh_environment_log; exit 0 ;;
 esac
 with_environment_lock run_container
+refresh_environment_log

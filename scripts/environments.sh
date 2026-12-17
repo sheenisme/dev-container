@@ -49,6 +49,61 @@ list_environments() {
     "${engine[@]}" ps -a "${filters[@]}" --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
 }
 
+# Refresh only this runtime's section. Other runtimes may share the workspace.
+write_environment_log() (
+    local file="$workspace_dir/environments.log" tmp key ids id row name state os mode source endpoint
+    local host port label filters=()
+    [[ -d $workspace_dir ]] || return 0
+    umask 077
+    exec 9<"$workspace_dir" || return 1
+    flock -w 5 9 || return 1
+    [[ ! -L $file && ( ! -e $file || ( -f $file && -O $file ) ) ]] || return 1
+    key="# runtime $container_runtime $storage $(printf '%s\n' "$project_id" "$host_user_id" "${runtime_dir:-system}" | sha256sum | cut -c1-12)"
+    tmp=$(mktemp "$workspace_dir/.environments.XXXXXXXX") || return 1
+    trap 'rm -f -- "$tmp"' EXIT
+    if [[ -s $file ]]; then
+        grep -q '^# runtime ' "$file" || return 1
+        awk -v key="$key" '/^# runtime / {skip=($0==key)} !skip' "$file" > "$tmp" || return 1
+    fi
+    for label in "${scope[@]}"; do filters+=(--filter "label=$label"); done
+    ids=$("${engine[@]}" ps -aq --no-trunc "${filters[@]}") || return 1
+    {
+        printf '%s\nHost  %s    Updated  %s\nWorkspace  %s\n' "$key" "$(hostname)" "$(date -Is)" "$workspace_dir"
+        if [[ -z $ids ]]; then printf '  No environments\n'; fi
+        for id in $ids; do
+            [[ $id =~ ^[0-9a-f]{64}$ ]] || return 1
+            row=$("${engine[@]}" inspect -f '{{.Name}}|{{.State.Status}}|{{index .Config.Labels "os_version"}}|{{index .Config.Labels "build_mode"}}|{{index .Config.Labels "devcontainer.source"}}|{{index .Config.Labels "devcontainer.ssh"}}' "$id") || return 1
+            IFS='|' read -r name state os mode source endpoint <<< "$row"
+            name=${name#/}
+            [[ $name =~ ^[a-z0-9][a-z0-9_-]*$ ]] || continue
+            printf '\n[%s] %s  %s  %s  %s\n' "$name" "$state" "$os" "$mode" "$source"
+            printf '  Home       %s/homes/%s\n  Workspace  %s/%s\n' "$workspace_dir" "$name" "$workspace_dir" "$name"
+            if [[ $state != running ]]; then
+                printf '  Start     '; printf ' %q' "${engine[@]}" start "$name"; printf '\n'
+            fi
+            if [[ $private_docker != true ]]; then
+                endpoint=$("${engine[@]}" port "$id" 22/tcp 2>/dev/null | head -1)
+            fi
+            if [[ $endpoint == *:* ]]; then
+                host=${endpoint%:*}
+                host=${host#\[}
+                host=${host%\]}
+                port=${endpoint##*:}
+                case $host in ''|0.0.0.0) host=127.0.0.1 ;; ::) host=::1 ;; esac
+                printf '  SSH bind   %s\n  SSH        ssh -p %q %q\n' "$endpoint" "$port" "$container_user_name@$host"
+            fi
+            printf '  Shell     '; printf ' %q' "${engine[@]}" exec -it -u "$container_user_name" "$name" bash -l; printf '\n'
+            printf '  Reset SSH/sudo password   '; printf ' %q' "${engine[@]}" exec -it -u 0 "$name" passwd "$container_user_name"; printf '\n'
+        done
+        printf '\n'
+    } >> "$tmp" || return 1
+    mv -fT -- "$tmp" "$file"
+)
+
+refresh_environment_log() {
+    write_environment_log || warn "Could not refresh $workspace_dir/environments.log"
+}
+
 # A successful SSH banner inside the new container must come from a live sshd.
 wait_for_sshd() {
     local id=$1 attempt

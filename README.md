@@ -29,7 +29,7 @@ A customized development container environment with pre-installed tools, designe
 
 ### Use `dc` for project Docker
 
-[V2.3.0 release notes](docs/releases/V2.3.0.md)
+[V2.3.1 release notes](docs/releases/V2.3.1.md)
 
 Optionally install `dc` from the repository root. Add `~/.local/bin` to PATH and remove any old dc shell function. The symlink follows this checkout. You can also run `./scripts/dc` directly.
 
@@ -104,6 +104,7 @@ The default `--storage project` stores images, build cache, writable layers, vol
 - Project Docker disables bridge and firewall management and uses host networking. SSH listens on `127.0.0.1:2222` by default. Use `-P 0` with Python 3 to pick a free port. Containers can reach host-local services and their own listeners use host ports directly. Use trusted images and check listening addresses and port conflicts.
 - On NFS, rootful Podman requires `fuse-overlayfs` and `/dev/fuse`. Support varies by storage server. For [rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode), point `--storage-dir` at a local filesystem.
 - Both Ubuntu modes install `apt-utils` with the initial certificates. A debconf deferral message can still appear before that package is configured.
+- Ubuntu images keep the package indexes from the build so you can run `sudo apt install <package>` immediately. Run `sudo apt update` first for older images or if a download returns 404.
 
 ### Automatic Docker storage driver selection
 
@@ -139,6 +140,8 @@ Named environments get a free SSH port by default. Use up to 63 lowercase letter
 ./setup.sh -p docker --name tools --disk-usage
 ./setup.sh -p docker --clean-cache --dry-run
 ```
+
+The workspace root contains `environments.log` (mode `0600`). It lists status, image, paths, SSH ports and host commands to log in or reset the SSH/sudo password. No passwords or private keys are stored. Creating, starting, restarting, halting, removing or querying an environment with `--ip` refreshes this snapshot. Run `./setup.sh -p docker --list-envs` to refresh after external changes. Use the same runtime, storage and `-w` options.
 
 - `--halt` keeps the container. `-s` removes it. Use the same runtime, workspace and storage path for subsequent commands. Replacement requires confirmation or explicit `--replace`. The project path, host UID, workspace and environment must match. Back up legacy containers and use a different name. Raw `--engine` commands bypass these checks.
 - Failed SSH or mount checks restore the previous container and running state. Bind mount edits and image tags are outside rollback.
@@ -445,6 +448,7 @@ Includes:
 
 ## 📝 Changelog
 
+- **2026-12-17** ([V2.3.1](docs/releases/V2.3.1.md)) Workspace environment log, Ubuntu package indexes and project Docker hostname resolution
 - **2026-12-16** ([V2.3.0](docs/releases/V2.3.0.md)) Automatic device detection, privileged containers by default, Ascend compute checks and SSH key repair
 - **2026-12-16** ([V2.2.0](docs/releases/V2.2.0.md)) Ascend passthrough, slim builds and offline diagnostics
 - **2026-12-16** ([V2.1.2](docs/releases/V2.1.2.md)) SSH session handling, offline shell defaults and interactive login tests

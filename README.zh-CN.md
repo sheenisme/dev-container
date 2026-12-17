@@ -29,7 +29,7 @@ This repository provides a highly customizable development container environment
 
 ### 用 `dc` 管理项目 Docker
 
-[V2.3.0 更新说明](docs/releases/V2.3.0.md)
+[V2.3.1 更新说明](docs/releases/V2.3.1.md)
 
 在仓库根目录可选安装 `dc`。它会在 `~/.local/bin` 创建指向当前仓库的链接。把该目录加入 PATH，移除旧的同名 Shell 函数。也可以直接运行 `./scripts/dc`。
 
@@ -104,6 +104,7 @@ dc repair-tools research
 - 为避免更改宿主机网桥和防火墙，项目 Docker 使用宿主机网络。SSH 默认仅监听 `127.0.0.1:2222`，`-P 0` 通过 Python 3 选择空闲端口。容器可访问宿主机本地服务，其他进程监听的端口也直接使用宿主机网络。仅运行可信镜像，注意端口冲突和对外监听地址。
 - 在 NFS 上，以 root 运行 Podman 需要 `fuse-overlayfs` 和 `/dev/fuse`。不同存储服务器的能力有差异。[Rootless Podman](https://docs.podman.io/en/latest/markdown/podman.1.html#rootless-mode) 请用 `--storage-dir` 指向本地磁盘。
 - Ubuntu 的两种模式都在首次安装证书时安装 `apt-utils`。首次配置该包前可能仍有一条 debconf 延迟配置提示。
+- Ubuntu 镜像保留构建时的软件包索引，新容器可直接执行 `sudo apt install <软件包名>`。使用旧镜像或下载时遇到 404，请先执行 `sudo apt update`。
 
 ### Docker 自动选择存储驱动
 
@@ -139,6 +140,8 @@ dc repair-tools research
 ./setup.sh -p docker --name tools --disk-usage
 ./setup.sh -p docker --clean-cache --dry-run
 ```
+
+工作区根目录的 `environments.log`（权限 `0600`）列出各环境的状态、镜像、挂载路径、SSH 端口，以及在宿主机上登录和重设 SSH/sudo 密码的命令。文件不保存密码或私钥。创建、启动、重启、暂停、删除环境或用 `--ip` 查询时自动刷新。直接操作容器后，可运行 `./setup.sh -p docker --list-envs` 刷新。请沿用创建时的运行时、存储和 `-w` 选项。
 
 - `--halt` 保留容器，`-s` 删除容器。管理时沿用原来的运行时、工作区和存储路径。替换同名环境需要确认，非交互模式须显式传入 `--replace`。脚本先核对项目路径、宿主机 UID、工作区及环境名。无标签旧容器请先备份并使用新名称。原始 `--engine` 命令不做归属检查。
 - 新容器通过 SSH 和目录可写性检查后才移除旧容器。失败时恢复旧容器及其启停状态，挂载文件和镜像标签不在回滚范围内。
@@ -445,6 +448,7 @@ install_zsh_plugins
 
 ## 📝 更新日志
 
+- **2026-12-17** ([V2.3.1](docs/releases/V2.3.1.md)) 新增工作区环境日志，修复 Ubuntu 软件包索引和项目 Docker 主机名解析问题
 - **2026-12-16** ([V2.3.0](docs/releases/V2.3.0.md)) 自动检测设备、默认开启容器特权、昇腾计算验证和 SSH 公钥补装
 - **2026-12-16** ([V2.2.0](docs/releases/V2.2.0.md)) 昇腾设备挂载、轻量构建与离线诊断
 - **2026-12-16** ([V2.1.2](docs/releases/V2.1.2.md)) SSH 会话修复、离线终端配置与交互登录测试

@@ -2,6 +2,23 @@
 
 [Home](../README.md) · [Documentation](README.md) · [中文](runtime.zh-CN.md)
 
+## Pin Docker storage per host
+
+With a shared checkout, keep images and build caches on each host's local disk. Verify the mount first. Run this example as root with a dedicated directory separate from the system Docker data root.
+
+```bash
+findmnt -T /data
+./setup.sh --init-storage --storage-dir /data/my-dev/.runtime --storage-driver overlay2
+./scripts/dc storage
+./scripts/dc info --format '{{.Driver}} {{.DockerRootDir}}'
+```
+
+Alternatively, run `./scripts/dc storage-init /data/my-dev/.runtime --storage-driver overlay2`. Initialization creates a private directory and saves settings without starting Docker. The third command previews settings. The fourth starts or reuses project Docker to verify the actual driver and path. An explicit overlay2 request will fail instead of falling back to VFS.
+
+- Settings live in `${XDG_CONFIG_HOME:-$HOME/.config}/dev-container/`, keyed by host identity, UID and absolute checkout path. Both `./setup.sh` and `dc` now default to this project Docker. The `-w` option still controls code and home directories.
+- Explicit `-p podman` or `--storage system` bypasses the profile. A one-off `--storage-dir` bypasses both saved values. Passing only `--storage-driver` overrides just the driver. Use a fresh directory for overlay2 if your old store uses VFS.
+- Preview cache cleanup with `dc storage-clean --dry-run`. Before switching back, stop old environments and their idle daemon if needed. Run `dc storage-reset` or `./setup.sh --reset-storage` to forget the settings. Reset leaves daemons and runtime data untouched.
+
 ## Docker vs Podman
 
 | Runtime | Default behavior | Typical use |

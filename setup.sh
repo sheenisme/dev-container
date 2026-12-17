@@ -47,7 +47,8 @@ host_home_dir=$HOME
 container_runtime=""
 workspace_dir="$project_dir/workspace"
 storage=project
-storage_dir="$project_dir/.runtime"
+storage_dir=""
+storage_profile_active=false
 storage_driver=""
 container_user_name=sheen
 ssh_bind_address=127.0.0.1
@@ -95,6 +96,8 @@ Options:
       --repair-tools       Retry missing Full home tools in a running environment
   -w, --workspace-dir DIR  Host root for homes and code (default: $project_dir/workspace)
       --storage MODE       project (default) or system (use existing service)
+      --init-storage       Save --storage-dir and driver for project Docker on this host
+      --reset-storage      Forget saved defaults only (keeps containers and images)
       --storage-dir DIR    Private project storage base (default: $project_dir/.runtime)
       --storage-driver NAME
                            Project Docker only: auto (default), overlay2, fuse-overlayfs or vfs
@@ -159,6 +162,9 @@ show_config() {
     log "Current Configuration:"
     echo "  Container runtime: $container_runtime"
     echo "  Storage: $storage"
+    if [[ ${storage_profile_active:-false} == true ]]; then
+        echo "  Saved Docker defaults: $storage_profile"
+    fi
     if [[ $storage == project ]]; then
         echo "  Runtime data: $data_root"
         echo "  Runtime temp: $runtime_dir/tmp"
@@ -601,7 +607,7 @@ while (($#)); do
             set_action "${1#--}" ;;
         --privileged) privileged=true ;;
         --no-privileged) privileged=false ;;
-        --daemon-stop) set_action daemon-stop ;;
+        --init-storage|--reset-storage|--daemon-stop) set_action "${1#--}" ;;
         --engine)
             set_action engine
             shift
@@ -673,10 +679,6 @@ fi
 [[ $dry_run == false || $action == clean-cache ]] || die "--dry-run requires --clean-cache"
 [[ $action != clean-cache || $storage == project ]] || die "No cleanup on system storage"
 validate_config
-if [[ -z $container_runtime ]]; then
-    if command -v podman >/dev/null; then container_runtime=podman; else container_runtime=docker; fi
-fi
-[[ $container_runtime == docker || $container_runtime == podman ]] || die "Invalid runtime: $container_runtime"
 [[ $region == auto || $region == cn || $region == global ]] || die "Invalid region: $region"
 [[ $ssh_host_port =~ ^[0-9]{1,5}$ ]] && ((10#$ssh_host_port <= 65535)) || die "SSH port must be 0..65535"
 ssh_host_port=$((10#$ssh_host_port))
@@ -699,6 +701,11 @@ base_image=${base_override:-$base_image}
 image_name=${image_override:-dev_${os_version}_${build_mode}_${host_user_name}}
 if [[ -n $env_name && -z $image_override ]]; then image_name+="-$env_name"; fi
 environment_identity
+resolve_storage_defaults
+if [[ -z $container_runtime ]]; then
+    if command -v podman >/dev/null; then container_runtime=podman; else container_runtime=docker; fi
+fi
+[[ $container_runtime == docker || $container_runtime == podman ]] || die "Invalid runtime: $container_runtime"
 [[ $storage == project || $storage == system ]] || die "Invalid storage: $storage"
 storage_dir=$(realpath -m -- "$storage_dir")
 [[ $storage_dir != *:* && $storage_dir != / ]] || die "Invalid storage directory"
@@ -709,6 +716,7 @@ if [[ -n $storage_driver && $private_docker != true ]]; then
     die "--storage-driver requires -p docker --storage project"
 fi
 storage_driver=${storage_driver:-auto}
+if [[ $action == init-storage ]]; then save_storage_defaults; exit 0; fi
 # Never change credentials or device settings during ordinary management.
 case $action in
     build|run|pull|load|config)

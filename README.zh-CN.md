@@ -33,6 +33,8 @@ This repository provides a highly customizable development container environment
 
 省略 `-p` 时，脚本优先选择 Podman，其次选择项目 Docker。下文使用自动选择。若手动指定运行时、存储目录或工作区，后续命令也要沿用这些选项。
 
+共享仓库时可[按机器固定 Docker 存储](docs/runtime.zh-CN.md#为当前机器固定-docker-存储)。保存后，两个入口默认使用这台机器的项目 Docker。
+
 ### 2. 创建命名环境
 
 > [!IMPORTANT]

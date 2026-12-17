@@ -4,23 +4,37 @@ root=$(dirname "$(dirname "$(realpath "$0")")")
 args=(-p docker)
 while (($#)); do
     case $1 in
-        -p|--storage|--storage-dir|-w) args+=("$1" "${2:?Missing value}"); shift 2 ;;
+        -p|--storage|--storage-dir|--storage-driver|-w) args+=("$1" "${2:?Missing value}"); shift 2 ;;
         *) break ;;
     esac
 done
 case ${1:-help} in
     help|-h|--help)
         echo 'dc [-p docker|podman] [--storage-dir DIR] [-w DIR] COMMAND'
+        echo 'Project Docker: storage-init DIR [--storage-driver DRIVER], storage, storage-reset, storage-clean [--dry-run]'
         echo 'Managed: doctor, envs, shell NAME, start NAME, stop NAME, restart NAME, components NAME, check-cann NAME, check-ascend NAME, check-ascend-user NAME, repair-tools NAME'
         echo 'Other commands go directly to the engine. Use dc engine CMD for raw access.'
         echo 'Completion: source <(dc completion bash) or source <(dc completion zsh)' ;;
     completion)
-        words='doctor envs shell start stop restart components check-cann check-ascend check-ascend-user repair-tools ps images logs engine info'
+        words='storage-init storage storage-reset storage-clean doctor envs shell start stop restart components check-cann check-ascend check-ascend-user repair-tools ps images logs engine info'
         case ${2:-} in
             bash) echo "complete -W '$words' dc" ;;
             zsh) echo "compdef '_arguments \"1:command:($words)\"' dc" ;;
             *) exit 2 ;;
         esac ;;
+    storage-init)
+        shift
+        [[ $# -gt 0 ]] || { echo "Usage: dc storage-init DIR [--storage-driver DRIVER]" >&2; exit 2; }
+        if [[ $1 != --storage-dir ]]; then set -- --storage-dir "$@"; fi
+        exec "$root/setup.sh" "${args[@]}" --init-storage "$@" ;;
+    storage|storage-reset|storage-clean)
+        case $1 in
+            storage) action=config ;;
+            storage-reset) action=reset-storage ;;
+            storage-clean) action=clean-cache ;;
+        esac
+        shift
+        exec "$root/setup.sh" "${args[@]}" "--$action" "$@" ;;
     doctor|envs)
         action=$1; shift
         if [[ $action == envs ]]; then action=list-envs; fi

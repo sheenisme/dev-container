@@ -2,6 +2,23 @@
 
 [项目首页](../README.zh-CN.md) · [文档目录](README.md) · [English](runtime.md)
 
+## 为当前机器固定 Docker 存储
+
+多台机器共用一个仓库时，可以把镜像和构建缓存放在各自的本地磁盘。先确认磁盘已经挂载。以下示例以 root 执行，使用专用目录，请勿指向系统 Docker 的数据目录。
+
+```bash
+findmnt -T /data
+./setup.sh --init-storage --storage-dir /data/my-dev/.runtime --storage-driver overlay2
+./scripts/dc storage
+./scripts/dc info --format '{{.Driver}} {{.DockerRootDir}}'
+```
+
+也可用 `./scripts/dc storage-init /data/my-dev/.runtime --storage-driver overlay2`。初始化创建私有目录并保存配置，不启动 Docker。第三条命令预览配置，第四条会启动或复用项目 Docker，请核对实际驱动和路径。指定 `overlay2` 时启动失败不会回退到 VFS。
+
+- 配置按机器标识、用户 UID 和仓库绝对路径分开保存，位于 `${XDG_CONFIG_HOME:-$HOME/.config}/dev-container/`。之后 `./setup.sh` 和 `dc` 默认使用该项目 Docker，代码和主目录仍由 `-w` 控制。
+- `-p podman` 或 `--storage system` 跳过配置。单次传入 `--storage-dir` 会跳过保存的目录和驱动。只传 `--storage-driver` 则仅覆盖驱动。已有 VFS 数据请保留在原目录，换新目录使用 overlay2。
+- `dc storage-clean --dry-run` 预览缓存清理。若要取消固定，先按需停止旧环境和空闲守护进程，再运行 `dc storage-reset` 或 `./setup.sh --reset-storage`。重置只移除配置，不会停止服务、迁移或删除数据。
+
 ## Docker 与 Podman 对比
 
 | 运行时 | 默认行为 | 典型用途 |

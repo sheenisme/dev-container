@@ -3,12 +3,7 @@ network_storage() {
     case "$1" in nfs*|cifs*|smb*|lustre*) return 0 ;; *) return 1 ;; esac
 }
 
-runtime_paths() {
-    engine=("$container_runtime")
-    private_docker=false
-    if [[ $storage == system ]]; then return; fi
-
-    local host_key key run_base
+runtime_host_key() {
     # A shared checkout must never point two hosts or users at the same layer database.
     local machine
     machine=$(cat /etc/machine-id 2>/dev/null || true)
@@ -17,7 +12,16 @@ runtime_paths() {
         machine=$(hostname)
         [[ -n $machine ]] || die "Missing host identity"
     fi
-    host_key=$(printf '%s\n' "$machine" | sha256sum | cut -c1-12)
+    printf '%s\n' "$machine" | sha256sum | cut -c1-12
+}
+
+runtime_paths() {
+    engine=("$container_runtime")
+    private_docker=false
+    if [[ $storage == system ]]; then return; fi
+
+    local host_key key run_base
+    host_key=${storage_host_key:-$(runtime_host_key)}
     runtime_dir="$storage_dir/$container_runtime-$host_key-$host_user_id"
     data_root="$runtime_dir/data"
     key=$(printf '%s' "$runtime_dir" | sha256sum | cut -c1-16)

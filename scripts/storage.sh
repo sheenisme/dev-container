@@ -45,3 +45,75 @@ clean_cache() {
     fi
     "${engine[@]}" "${prune[@]}"
 }
+
+# A saved location belongs to one checkout, machine and user, even on shared homes.
+# The two lines are data only. Never source a configuration as shell code.
+resolve_storage_defaults() {
+    local base=${XDG_CONFIG_HOME:-}
+    local -a fields
+    [[ $base == /* ]] || base="$HOME/.config"
+    storage_host_key=$(runtime_host_key)
+    storage_profile_dir="$base/dev-container"
+    storage_profile="$storage_profile_dir/docker-$storage_host_key-$host_user_id-$project_id.conf"
+    case $action in
+        init-storage|reset-storage)
+            [[ $storage == project && ${container_runtime:-docker} == docker ]] ||
+                die "Storage defaults require project Docker"
+            container_runtime=docker
+            if [[ $action == reset-storage ]]; then
+                [[ -z $storage_dir && -z $storage_driver ]] || die "Reset takes no storage path or driver"
+                if [[ -e $storage_profile || -L $storage_profile ]]; then
+                    private_directory "$storage_profile_dir"
+                    unlink "$storage_profile"
+                fi
+                log "Cleared Docker defaults only. Runtime data is unchanged."
+                exit 0
+            fi
+            [[ -n $storage_dir ]] || die "--init-storage requires --storage-dir DIR"
+            return 0 ;;
+    esac
+
+    if [[ $storage == project && ${container_runtime:-docker} == docker &&
+          ( -e $storage_profile || -L $storage_profile ) ]]; then
+        container_runtime=docker
+        if [[ -z $storage_dir ]]; then
+            [[ -f $storage_profile && ! -L $storage_profile && -O $storage_profile &&
+               ! -L $storage_profile_dir && -O $storage_profile_dir &&
+               $(stat -c %a "$storage_profile_dir") == 700 ]] ||
+                die "Unsafe Docker defaults: $storage_profile"
+            mapfile -t fields < "$storage_profile"
+            [[ ${#fields[@]} == 2 && ${fields[0]} == /* &&
+               ${fields[1]} =~ ^(auto|overlay2|fuse-overlayfs|vfs)$ ]] ||
+                die "Invalid Docker defaults. Use --reset-storage or --init-storage."
+            storage_dir=${fields[0]}
+            storage_driver=${storage_driver:-${fields[1]}}
+            storage_profile_active=true
+            [[ -d $storage_dir && $(realpath -e -- "$storage_dir") == "$storage_dir" ]] ||
+                die "Saved Docker directory unavailable: $storage_dir. Check the mount or use --reset-storage."
+        fi
+    fi
+    storage_dir=${storage_dir:-"$project_dir/.runtime"}
+}
+
+save_storage_defaults() (
+    local existing tmp
+    [[ $storage_dir != *$'\n'* ]] || die "Storage path must fit on one line"
+    private_directory "$storage_dir"
+    if [[ -e $runtime_dir || -L $runtime_dir ]]; then
+        private_directory "$runtime_dir"
+        [[ ! -L $data_root ]] || die "Unexpected symlink at $data_root"
+        if [[ -f $runtime_dir/cache-owner && $(cat "$runtime_dir/cache-owner") != "$project_id" ]]; then
+            die "Storage belongs to another project"
+        fi
+        existing=$(existing_docker_driver)
+        [[ -z $existing || $storage_driver == auto || $existing == "$storage_driver" ]] ||
+            die "Existing Docker data uses $existing. Use a fresh --storage-dir for $storage_driver."
+    fi
+    private_directory "$storage_profile_dir"
+    tmp=$(mktemp "$storage_profile_dir/.storage.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s\n' "$storage_dir" "$storage_driver" > "$tmp"
+    mv -T -- "$tmp" "$storage_profile"
+    log "Saved Docker defaults: $storage_profile"
+    log "Storage: $storage_dir ($storage_driver). No daemon started or data migrated."
+)

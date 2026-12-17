@@ -33,6 +33,8 @@ Install Git, Bash and one of the following runtimes on the Linux host. The first
 
 Without `-p`, setup prefers Podman and falls back to project Docker. The examples below use automatic selection. If you specify a runtime, storage location or workspace, reuse those options in later commands.
 
+For shared checkouts, [pin Docker storage per host](docs/runtime.md#pin-docker-storage-per-host). Both commands then default to that host’s project Docker.
+
 ### 2. Create a named environment
 
 > [!IMPORTANT]

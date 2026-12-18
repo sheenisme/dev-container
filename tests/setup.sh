@@ -121,6 +121,8 @@ has 'Container runtime: podman'
 has 'SSH host port: 2222'
 has 'SSH bind address: 127.0.0.1'
 absent '/ignored'
+system_setup --ssh-bind-address ::1 -c > "$TRACE"
+has 'SSH bind address: [::1]'
 project=$PWD
 (cd "$tmp" && "$project/setup.sh" -p docker -c) > "$TRACE"
 has "Storage: project"
@@ -138,6 +140,9 @@ absent "$project/.runtime/"
 reject -P 65536
 reject --ssh-host-port -1
 reject -a 256.0.0.1
+reject -a :::
+reject -a 2001:db8:::1
+reject -a 1:2:3:4:5:6:7:8::
 reject -p invalid
 reject --workspace-dir
 reject --push foo -r

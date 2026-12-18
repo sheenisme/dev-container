@@ -70,6 +70,27 @@ warn()  { printf '[WARN] %s\n' "$*" >&2; }
 error() { printf '[ERROR] %s\n' "$*" >&2; }
 die()   { error "$@"; exit 1; }
 
+valid_ipv6() {
+    local address=$1 left right part
+    local -a left_groups=() right_groups=() groups=()
+    if [[ $address == *::* ]]; then
+        left=${address%%::*}
+        right=${address#*::}
+        [[ $right != *::* ]] || return 1
+        if [[ -n $left ]]; then IFS=: read -r -a left_groups <<< "$left"; fi
+        if [[ -n $right ]]; then IFS=: read -r -a right_groups <<< "$right"; fi
+        (( ${#left_groups[@]} + ${#right_groups[@]} < 8 )) || return 1
+    else
+        [[ $address != :* && $address != *: ]] || return 1
+        IFS=: read -r -a groups <<< "$address"
+        (( ${#groups[@]} == 8 )) || return 1
+        left_groups=("${groups[@]}")
+    fi
+    for part in "${left_groups[@]}" "${right_groups[@]}"; do
+        [[ $part =~ ^[a-fA-F0-9]{1,4}$ ]] || return 1
+    done
+}
+
 show_usage() {
     cat <<EOF
 Usage: $0 [OPTIONS] [ACTION]
@@ -691,7 +712,7 @@ if [[ $ssh_bind_address =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
     for octet in ${ssh_bind_address//./ }; do
         ((10#$octet <= 255)) || die "Invalid SSH bind address"
     done
-elif [[ $ssh_bind_address =~ ^[a-fA-F0-9:]*:[a-fA-F0-9:]*:[a-fA-F0-9:]*$ ]]; then
+elif [[ $ssh_bind_address == *:* ]] && valid_ipv6 "$ssh_bind_address"; then
     ssh_bind_address="[$ssh_bind_address]"
 else
     die "Expected an IPv4 or IPv6 SSH bind address"

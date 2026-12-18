@@ -2,6 +2,7 @@
 
 [项目首页](../README.zh-CN.md) · [文档目录](README.md) · [English](changelog.md)
 
+- **2026-12-18** ([V2.3.3](releases/V2.3.3.md)) 配置阶段拒绝格式错误的 SSH IPv6 绑定地址
 - **2026-12-17** ([V2.3.2](releases/V2.3.2.md)) 重整双语文档，扩展 Docker 测试覆盖
 - **2026-12-17** ([V2.3.1](releases/V2.3.1.md)) 新增工作区环境日志，修复 Ubuntu 软件包索引和项目 Docker 主机名解析问题
 - **2026-12-16** ([V2.3.0](releases/V2.3.0.md)) 自动检测设备、默认开启容器特权、昇腾计算验证和 SSH 公钥补装

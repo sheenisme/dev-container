@@ -2,6 +2,7 @@
 
 [Home](../README.md) · [Documentation](README.md) · [中文](changelog.zh-CN.md)
 
+- **2026-12-18** ([V2.3.3](releases/V2.3.3.md)) Reject malformed IPv6 SSH bind addresses during configuration validation
 - **2026-12-17** ([V2.3.2](releases/V2.3.2.md)) Bilingual guides and expanded Docker coverage in CI
 - **2026-12-17** ([V2.3.1](releases/V2.3.1.md)) Workspace environment log, Ubuntu package indexes and project Docker hostname resolution
 - **2026-12-16** ([V2.3.0](releases/V2.3.0.md)) Automatic device detection, privileged containers by default, Ascend compute checks and SSH key repair

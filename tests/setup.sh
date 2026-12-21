@@ -185,6 +185,16 @@ absent 'docker cp'
 grep -qx edited "$home/.bashrc"
 grep -qx keep "$home/.vscode-server/state"
 : > "$TRACE"
+HTTP_PROXY=http://10.6.212.42:2080 HTTPS_PROXY=http://10.6.212.42:2080 \
+    NO_PROXY=localhost,127.0.0.1,::1 \
+    system_setup -p docker -o ubuntu2404 -w "$tmp/proxy" -r > /dev/null
+has '-e HTTP_PROXY=http://10.6.212.42:2080'
+has '-e http_proxy=http://10.6.212.42:2080'
+has '-e HTTPS_PROXY=http://10.6.212.42:2080'
+has '-e https_proxy=http://10.6.212.42:2080'
+has '-e NO_PROXY=localhost,127.0.0.1,::1'
+has '-e no_proxy=localhost,127.0.0.1,::1'
+: > "$TRACE"
 FAIL_COPY=1 reject -p docker -o ubuntu2404 -w "$tmp/incomplete" -r
 has 'docker rm -v seed-container'
 absent 'docker create --cap-add'

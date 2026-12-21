@@ -64,6 +64,7 @@ privileged=true
 # Network and proxy configuration (set if needed)
 http_proxy="${HTTP_PROXY:-${http_proxy:-}}"                       # Use env var or empty
 https_proxy="${HTTPS_PROXY:-${https_proxy:-}}"                     # Use env var or empty
+no_proxy="${NO_PROXY:-${no_proxy:-localhost,127.0.0.1,::1}}"
 
 log()   { printf '[INFO] %s\n' "$*"; }
 warn()  { printf '[WARN] %s\n' "$*" >&2; }
@@ -387,6 +388,18 @@ run_container() {
         -v "$container_home_dir:/home/$container_user_name"
         -v "$container_workspace_dir:/home/$container_user_name/workspace"
     )
+
+    # Runtime applications need the same explicit proxy as image builds.
+    # Keep loopback destinations direct so local services (e.g. Mihomo) work.
+    if [[ -n $http_proxy ]]; then
+        run_args+=(-e "HTTP_PROXY=$http_proxy" -e "http_proxy=$http_proxy")
+    fi
+    if [[ -n $https_proxy ]]; then
+        run_args+=(-e "HTTPS_PROXY=$https_proxy" -e "https_proxy=$https_proxy")
+    fi
+    if [[ -n $http_proxy || -n $https_proxy ]]; then
+        run_args+=(-e "NO_PROXY=$no_proxy" -e "no_proxy=$no_proxy")
+    fi
 
     if [[ $private_docker == true ]]; then
         local entrypoint="$project_dir/scripts/container/entrypoint.sh"

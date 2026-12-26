@@ -140,4 +140,15 @@ if check_action check-ascend; then exit 1; fi
     [[ " ${run_args[*]} " == *"-v $fake_link:$fake_link:ro"* ]]
     [[ " ${run_args[*]} " == *"-v $fake_real:$fake_real:ro"* ]]
 )
+# Verify ascend_inventory / resolve_device_defaults keeps 10+ cards numerically sorted (CANN 9.2.1 fails with 207004 otherwise).
+(
+    sorted_ids=$(printf '%s\n' 0 1 10 11 2 9 | sort -n | paste -sd, -)
+    [[ $sorted_ids == 0,1,2,9,10,11 ]]
+    ascend_inventory() { printf '%s\n' 0 1 10 11 2 9 | sort -n; }
+    container_runtime=docker ascend_runtime=auto privileged=true ascend=auto cann=none
+    resolve_device_defaults
+    [[ $ascend == 0,1,2,9,10,11 ]]
+    prepare_devices
+    [[ ${device_args[*]} == *'ASCEND_RT_VISIBLE_DEVICES=0,1,2,9,10,11'* ]]
+)
 echo 'Device, doctor and component tests passed'

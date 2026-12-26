@@ -7,7 +7,7 @@ ascend_inventory() {
         if [[ $path =~ ^/dev/davinci[0-9]+$ ]] && device_node "$path"; then
             printf '%s\n' "${path#/dev/davinci}"
         fi
-    done
+    done | sort -n
 }
 
 ascend_driver_available() { [[ -d /usr/local/Ascend/driver/lib64 ]]; }

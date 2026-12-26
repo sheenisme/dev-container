@@ -123,4 +123,32 @@ check_action check-cann
 [[ ! -f $tmp/ran ]]
 if check_action check-ascend; then exit 1; fi
 [[ -f $tmp/ran ]]
+
+# Verify cann_args resolves cross-directory absolute symlinks (e.g. ascend-toolkit/latest -> /usr/local/Ascend/cann -> cann-9.2.1).
+(
+    fake_root="$tmp/ascend-toolkit"
+    fake_real="$tmp/cann-9.2.1"
+    fake_link="$tmp/cann"
+    mkdir -p "$fake_root" "$fake_real/include/acl" "$fake_real/lib64"
+    ln -s "$fake_real" "$fake_link"
+    ln -s "$fake_link" "$fake_root/latest"
+    ln -s "$fake_root/latest/set_env.sh" "$fake_root/set_env.sh"
+    : > "$fake_real/set_env.sh"
+    cann_toolkit_root="$fake_root" cann=host run_args=()
+    cann_toolkit_root="$fake_root" cann=host cann_args
+    [[ " ${run_args[*]} " == *"-v $fake_root:$fake_root:ro"* ]]
+    [[ " ${run_args[*]} " == *"-v $fake_link:$fake_link:ro"* ]]
+    [[ " ${run_args[*]} " == *"-v $fake_real:$fake_real:ro"* ]]
+)
+# Verify ascend_inventory / resolve_device_defaults keeps 10+ cards numerically sorted (CANN 9.2.1 fails with 207004 otherwise).
+(
+    sorted_ids=$(printf '%s\n' 0 1 10 11 2 9 | sort -n | paste -sd, -)
+    [[ $sorted_ids == 0,1,2,9,10,11 ]]
+    ascend_inventory() { printf '%s\n' 0 1 10 11 2 9 | sort -n; }
+    container_runtime=docker ascend_runtime=auto privileged=true ascend=auto cann=none
+    resolve_device_defaults
+    [[ $ascend == 0,1,2,9,10,11 ]]
+    prepare_devices
+    [[ ${device_args[*]} == *'ASCEND_RT_VISIBLE_DEVICES=0,1,2,9,10,11'* ]]
+)
 echo 'Device, doctor and component tests passed'

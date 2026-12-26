@@ -402,6 +402,8 @@ run_container() {
         --hostname="$container_name"
         "${user_args[@]}" -e "HOST_PERMS=$perms"
         -e "DEV_SSH_LOGINUID=$ssh_loginuid"
+        -e DEV_ASCEND= -e DEV_CANN=
+        -e ASCEND_RT_VISIBLE_DEVICES= -e ASCEND_VISIBLE_DEVICES=
         --label "user=$container_user_name"
         --label "host_user=$host_user_name"
         --label "os_version=$os_version"
@@ -527,7 +529,20 @@ manage_environment() {
     case $action in
         snapshot)
             warn "Snapshots exclude /home/$container_user_name and its workspace. Review system files for credentials before sharing."
-            "${engine[@]}" commit "$current_id" "$target" ;;
+            "${engine[@]}" commit \
+                --change 'ENV DEV_SSH_LISTEN=' \
+                --change 'ENV HOST_PERMS=' \
+                --change 'ENV DEV_ASCEND=' \
+                --change 'ENV DEV_CANN=' \
+                --change 'ENV ASCEND_RT_VISIBLE_DEVICES=' \
+                --change 'ENV ASCEND_VISIBLE_DEVICES=' \
+                --change 'LABEL devcontainer.ssh=""' \
+                --change 'LABEL devcontainer.project=""' \
+                --change 'LABEL devcontainer.owner=""' \
+                --change 'LABEL devcontainer.workspace=""' \
+                --change 'LABEL devcontainer.environment=""' \
+                --change 'LABEL devcontainer.source=""' \
+                "$current_id" "$target" ;;
         halt) "${engine[@]}" stop "$current_id" ;;
         start|restart) "${engine[@]}" "$action" "$current_id"; query_ip ;;
     esac
@@ -568,6 +583,7 @@ resolve_export() {
         [[ -n $image_name && $image_name != -* ]] || die "Specify --image REF"
         tagged_id=$("${engine[@]}" image inspect --format "$image_id_format" "$image_name") || die "Missing original tag. Specify --image REF"
         [[ -n $source_id && ${source_id#sha256:} == "${tagged_id#sha256:}" ]] || die "Source tag changed. Specify --image REF explicitly"
+        warn "Exporting the base image '$image_name' (excludes container writable-layer changes). Run --snapshot REF first to include them."
     fi
     log "Source image: $image_name"
 }
@@ -603,7 +619,10 @@ load_image() {
     local output ref
     output=$("${engine[@]}" load -i "$1")
     printf '%s\n' "$output"
-    ref=$(sed -n 's/^Loaded image: //p' <<< "$output")
+    ref=$(tr -d '\r' <<< "$output" | sed -n 's/^Loaded image: //p')
+    if [[ -z $ref ]] && grep -q '^Loaded image ID: ' <<< "$output"; then
+        die "Loaded an untagged image ID archive. Export with a repository:tag via --save."
+    fi
     [[ -n $ref && $ref != *$'\n'* && $ref != -* ]] || die "Expected a single tagged image from --save"
     use_portable_image "$ref"
 }

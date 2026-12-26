@@ -7,13 +7,13 @@ ascend_inventory() {
         if [[ $path =~ ^/dev/davinci[0-9]+$ ]] && device_node "$path"; then
             printf '%s\n' "${path#/dev/davinci}"
         fi
-    done
+    done | sort -n
 }
 
 ascend_driver_available() { [[ -d /usr/local/Ascend/driver/lib64 ]]; }
 
 cann_available() {
-    local root=/usr/local/Ascend/ascend-toolkit
+    local root=${cann_toolkit_root:-/usr/local/Ascend/ascend-toolkit}
     [[ -r $root/set_env.sh && -r $root/latest/include/acl/acl.h && -r $root/latest/lib64/libascendcl.so ]]
 }
 
@@ -44,7 +44,7 @@ resolve_device_defaults() {
 }
 
 cann_args() {
-    local root=/usr/local/Ascend/ascend-toolkit
+    local root=${cann_toolkit_root:-/usr/local/Ascend/ascend-toolkit}
     [[ ${cann:-auto} != none ]] || return 0
     if ! cann_available; then
         [[ ${cann:-auto} != host ]] || die "Missing CANN development toolkit at $root"
@@ -55,11 +55,36 @@ cann_args() {
     if [[ ${1:-} == compile ]] && ascend_driver_available; then
         run_args+=(-v /usr/local/Ascend/driver/lib64:/usr/local/Ascend/driver/lib64:ro)
     fi
-    # latest contains relative links into sibling version directories.
-    run_args+=(-v "$root:$root:ro" -e DEV_CANN=1
+    # latest may link inside ascend-toolkit (relative) or outside (e.g. /usr/local/Ascend/cann -> cann-9.2.1).
+    local -a mounts=("$root")
+    local cursor next real seen m
+    for cursor in "$root/latest" "$root/set_env.sh"; do
+        [[ -e $cursor || -L $cursor ]] || continue
+        local depth=0
+        while [[ -L $cursor && $depth -lt 16 ]]; do
+            next=$(readlink -- "$cursor" || true)
+            [[ -n $next ]] || break
+            if [[ $next != /* ]]; then next=$(realpath -m -- "$(dirname -- "$cursor")/$next"); fi
+            if [[ $next != "$root" && $next != "$root/"* && -e $next ]]; then
+                seen=false
+                for m in "${mounts[@]}"; do [[ $next == "$m" || $next == "$m/"* ]] && seen=true && break; done
+                [[ $seen == true ]] || mounts+=("$next")
+            fi
+            cursor=$next
+            depth=$((depth + 1))
+        done
+        real=$(realpath -e -- "$cursor" 2>/dev/null || true)
+        if [[ -n $real && $real != "$root" && $real != "$root/"* ]]; then
+            seen=false
+            for m in "${mounts[@]}"; do [[ $real == "$m" || $real == "$m/"* ]] && seen=true && break; done
+            [[ $seen == true ]] || mounts+=("$real")
+        fi
+    done
+    for m in "${mounts[@]}"; do run_args+=(-v "$m:$m:ro"); done
+    run_args+=(-e DEV_CANN=1
         -e "ASCEND_TOOLKIT_HOME=$root/latest" -e "ASCEND_HOME_PATH=$root/latest"
         -e "ASCEND_OPP_PATH=$root/latest/opp" -e "ASCEND_AICPU_PATH=$root/latest")
-    log "CANN: read-only host toolkit $root"
+    log "CANN: read-only host toolkit ${mounts[*]}"
 }
 
 ascend_args() {

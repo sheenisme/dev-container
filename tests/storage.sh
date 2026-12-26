@@ -40,4 +40,8 @@ grep -Fxq 'builder prune --force --filter until=24h' "$tmp/actions"
 container_runtime=podman clean_cache >/dev/null
 grep -Fxq 'image prune --force --filter label=devcontainer.project=example --filter until=24h' "$tmp/actions"
 [[ $(grep -c prune "$tmp/actions") == 2 ]]
+network_storage nfs
+network_storage LeoFS
+network_storage fuse.leofs
+if network_storage xfs; then exit 1; fi
 echo 'Cache scope tests passed'

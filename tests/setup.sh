@@ -225,7 +225,8 @@ grep -qx archive "$tmp/env.tar"
 system_setup -p docker --no-privileged --load "$tmp/env.tar" -w "$tmp/three" > /dev/null
 system_setup -p docker --image localhost/snapshot:v1 --push registry.example.com/team/dev:v1
 SUCCESS=registry.example.com/team/dev:v1 system_setup -p docker --no-privileged -w "$tmp/four" -P 2300 --pull registry.example.com/team/dev:v1 >/dev/null
-has "docker commit $OLD_ID localhost/snapshot:v1"
+has "docker commit --change ENV DEV_SSH_LISTEN="
+has "$OLD_ID localhost/snapshot:v1"
 has 'docker save localhost/snapshot:v1'
 has "$tmp/three/dev_ubuntu2404_full_sheen:/home/sheen/workspace"
 has "$tmp/three/homes/dev_ubuntu2404_full_sheen:/home/sheen"

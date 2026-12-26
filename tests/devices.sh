@@ -123,4 +123,21 @@ check_action check-cann
 [[ ! -f $tmp/ran ]]
 if check_action check-ascend; then exit 1; fi
 [[ -f $tmp/ran ]]
+
+# Verify cann_args resolves cross-directory absolute symlinks (e.g. ascend-toolkit/latest -> /usr/local/Ascend/cann -> cann-9.2.1).
+(
+    fake_root="$tmp/ascend-toolkit"
+    fake_real="$tmp/cann-9.2.1"
+    fake_link="$tmp/cann"
+    mkdir -p "$fake_root" "$fake_real/include/acl" "$fake_real/lib64"
+    ln -s "$fake_real" "$fake_link"
+    ln -s "$fake_link" "$fake_root/latest"
+    ln -s "$fake_root/latest/set_env.sh" "$fake_root/set_env.sh"
+    : > "$fake_real/set_env.sh"
+    cann_toolkit_root="$fake_root" cann=host run_args=()
+    cann_toolkit_root="$fake_root" cann=host cann_args
+    [[ " ${run_args[*]} " == *"-v $fake_root:$fake_root:ro"* ]]
+    [[ " ${run_args[*]} " == *"-v $fake_link:$fake_link:ro"* ]]
+    [[ " ${run_args[*]} " == *"-v $fake_real:$fake_real:ro"* ]]
+)
 echo 'Device, doctor and component tests passed'

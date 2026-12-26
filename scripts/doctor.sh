@@ -12,7 +12,7 @@ doctor() {
     if [[ $storage == project ]]; then
         path=$runtime_dir
         while [[ ! -d $path ]]; do path=$(dirname "$path"); done
-        fs=$(stat -f -c %T "$path")
+        fs=$(runtime_fs_type "$path")
         log "Storage: $data_root ($fs)"
         df -h "$path"
         df -i "$path"

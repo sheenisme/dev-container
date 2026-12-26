@@ -1,6 +1,15 @@
 # Sourced by setup.sh. Keep the existing client context untouched outside this process.
 network_storage() {
-    case "$1" in nfs*|cifs*|smb*|lustre*) return 0 ;; *) return 1 ;; esac
+    case "${1,,}" in nfs*|cifs*|smb*|lustre*|leofs*|fuse.*) return 0 ;; *) return 1 ;; esac
+}
+
+runtime_fs_type() {
+    local dir=$1 fstype
+    fstype=$(stat -f -c %T "$dir" 2>/dev/null || true)
+    if [[ -z $fstype || ${fstype^^} == UNKNOWN* ]]; then
+        fstype=$(df -PT "$dir" 2>/dev/null | awk 'NR==2 {print $2}' || true)
+    fi
+    printf '%s' "$fstype"
 }
 
 runtime_host_key() {
@@ -211,7 +220,7 @@ prepare_runtime() {
     if [[ $action == daemon-stop ]]; then stop_project_docker; return; fi
 
     local network_fs=false
-    if network_storage "$(stat -f -c %T "$runtime_dir")"; then network_fs=true; fi
+    if network_storage "$(runtime_fs_type "$runtime_dir")"; then network_fs=true; fi
     if [[ $network_fs == true && $private_docker != true ]]; then
         if [[ $host_user_id != 0 ]]; then
             die "Rootless Podman needs local storage. Use --storage-dir /path/on/a/local/disk"
